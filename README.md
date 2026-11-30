@@ -58,6 +58,7 @@ Este script:
 - `menus.py` construye la barra de menú y la ventana de Ajustes.
 - `widgets.py` define las filas de playlist y las tarjetas de descarga.
 - `view.py` construye las secciones visuales y representa resultados.
+- `persistence.py` guarda y recupera la cola de descargas pendientes (`queue.json`).
 - `manager.py` es la cola de descargas: estado de cada tarea (`TaskState`), límite de descargas simultáneas, pausa, reintento y quitar, sin tocar la interfaz.
 - `window.py` coordina la interfaz: crea las tarjetas y reacciona a las señales del `DownloadManager`.
 - `theme.py` mantiene los colores compartidos.
@@ -108,6 +109,15 @@ https://www.youtube.com/playlist?list=PLxxxx
 - Se ignoran líneas vacías y enlaces repetidos.
 - Se aplica la misma revisión de duplicados que en una descarga normal.
 - Al terminar, un aviso lista los enlaces que no se pudieron usar y el motivo.
+
+### Cola persistente
+
+Al cerrar la app, las descargas **en cola, en pausa o con error** se guardan en `%LOCALAPPDATA%\YT_Downloader\queue.json`. Al abrirla de nuevo reaparecen **en pausa** (no se descarga nada sin que lo pidas): pulsa **Reanudar** en una tarjeta o **Reanudar todo**, y continúan desde el archivo parcial.
+
+- Las descargas terminadas o quitadas de la lista no se guardan.
+- Se guarda también durante el uso (con un pequeño retraso), así que un cierre brusco o un corte de luz no pierde la cola.
+- Se puede desactivar en **Ajustes → Cola**; al hacerlo se borra lo guardado.
+- Si el archivo está dañado o tiene entradas inválidas, se ignoran sin afectar a la app.
 
 ### Pausar, reanudar y reintentar
 

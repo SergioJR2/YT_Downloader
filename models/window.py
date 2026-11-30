@@ -28,6 +28,7 @@ from .runtime import find_ffmpeg, find_js_runtimes, kill_child_processes
 from .services import ytdlp_version
 from .theme import C_BG, C_BORDER
 from .manager import DownloadManager, TaskState
+from .persistence import load_queue, save_queue
 from .widgets import DownloadCard
 from .menus import WindowMenuMixin
 from .view import WindowViewMixin
@@ -86,6 +87,13 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         self.manager.state_changed.connect(self._on_task_state)
         self.manager.task_removed.connect(self._discard_card)
         self.manager.queue_changed.connect(self._update_queue_label)
+        # Recordar la cola pendiente entre sesiones (opción en Ajustes)
+        self.restore_queue = self.settings.value("restore_queue", True, type=bool)
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.setInterval(1000)       # agrupa ráfagas de cambios
+        self._save_timer.timeout.connect(self._save_queue)
+        self.manager.queue_changed.connect(self._save_timer.start)
         self.speed_limit = self.settings.value("speed_limit_kbps", 0, type=int)
         self.speed_limit = max(0, min(102400, self.speed_limit))
         self._scan_thread       = None            # revisión de duplicados en curso
@@ -132,6 +140,7 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         self._build_playlist_card()
         self._build_downloads_panel()
         self.main_layout.addStretch()
+        self._restore_saved_queue()
 
         # Si falta el motor JavaScript que YouTube exige, ofrecer instalarlo
         QTimer.singleShot(600, self._check_js_runtime)
@@ -402,6 +411,11 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         self.use_browser_cookies = bool(enabled)
         self.settings.setValue("use_browser_cookies", self.use_browser_cookies)
 
+    def _on_restore_queue_change(self, enabled):
+        self.restore_queue = bool(enabled)
+        self.settings.setValue("restore_queue", self.restore_queue)
+        self._save_queue()       # si se desactiva, se borra lo guardado
+
     def _on_embed_meta_change(self, enabled):
         self.embed_meta = enabled
         self.settings.setValue("embed_meta", enabled)
@@ -450,12 +464,7 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         fmt = self.selected_fmt
         q = str(self.audio_quality) if fmt == 'mp3' else self.selected_quality
         use_ffmpeg = self.use_ffmpeg and self._ffmpeg_available
-        if fmt == 'mp3':
-            tag = 'MP3' if use_ffmpeg else 'AUDIO ORIGINAL'
-        elif fmt in ('m4a', 'opus'):
-            tag = fmt.upper()
-        else:
-            tag = 'MP4' + ('' if q == 'best' else f' {q}p')
+        tag = self._task_tag(fmt, q, use_ffmpeg)
 
         media_kind = 'video' if fmt == 'mp4' else 'audio'
         # Se guardan los valores de AHORA: si el usuario cambia formato o carpeta
@@ -473,6 +482,42 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         self._scan_thread = th
         th.start()
         return True
+
+    @staticmethod
+    def _task_tag(fmt, q, use_ffmpeg):
+        """Etiqueta que se muestra en la tarjeta: [MP3], [MP4 720p]..."""
+        if fmt == 'mp3':
+            return 'MP3' if use_ffmpeg else 'AUDIO ORIGINAL'
+        if fmt in ('m4a', 'opus'):
+            return fmt.upper()
+        return 'MP4' + ('' if q == 'best' else f' {q}p')
+
+    def _add_card(self, task):
+        tag = self._task_tag(task.fmt, task.quality, task.use_ffmpeg)
+        card = DownloadCard(task.id, task.title, tag)
+        card.action_clicked.connect(self.manager.toggle)
+        card.remove_clicked.connect(self.manager.remove)
+        self.download_cards[task.id] = card
+        self.dl_list_layout.insertWidget(0, card)
+        return card
+
+    # ─── Cola persistente ─────────────────────────────────────────────────
+
+    def _save_queue(self):
+        """Guarda las descargas pendientes (o vacía el archivo si se desactivó)."""
+        save_queue(self.manager.snapshot() if self.restore_queue else [])
+
+    def _restore_saved_queue(self):
+        """Recupera la cola de la sesión anterior. Las tareas vuelven en pausa:
+        no se descarga nada hasta que el usuario pulsa Reanudar."""
+        if not self.restore_queue:
+            return
+        tasks = self.manager.restore(load_queue())
+        for task in tasks:
+            self._add_card(task).set_paused()
+        if tasks:
+            self.dl_panel.show()
+            self._update_queue_label()
 
     # ─── Descarga desde una lista de enlaces (.txt) ───────────────────────
 
@@ -578,11 +623,7 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
                 video_quality=self.selected_quality, audio_quality=self.audio_quality,
                 output_dir=output_dir, speed_limit=self.speed_limit,
                 use_ffmpeg=use_ffmpeg, embed_meta=embed_meta)
-            card = DownloadCard(task.id, title, tag)
-            card.action_clicked.connect(self.manager.toggle)
-            card.remove_clicked.connect(self.manager.remove)
-            self.download_cards[task.id] = card
-            self.dl_list_layout.insertWidget(0, card)
+            self._add_card(task)
             reserved_names.add(reservation)
             enqueued += 1
 
@@ -686,6 +727,8 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
 
     def closeEvent(self, event):
         self.manager.shutdown()
+        self._save_timer.stop()
+        self._save_queue()       # estado final, ya con los hilos detenidos
         # Hilos auxiliares: si siguen vivos al destruir la ventana, Qt aborta con
         # "QThread: Destroyed while thread is still running".
         for th in (self.fetch_thread, getattr(self, '_upd', None), self._scan_thread,

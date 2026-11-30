@@ -219,6 +219,37 @@ class DownloadManager(QObject):
             thread.start()
         self.queue_changed.emit()
 
+    # ── Persistencia ─────────────────────────────────────────────────────
+
+    def snapshot(self):
+        """Datos de las tareas que hay que conservar al cerrar: todo lo que no
+        terminó ni se está quitando, en orden de creación. No incluye el estado: al
+        restaurar, todas vuelven pausadas."""
+        return [
+            {'title': t.title, 'url': t.url, 'fmt': t.fmt, 'quality': t.quality,
+             'video_quality': t.video_quality, 'audio_quality': t.audio_quality,
+             'output_dir': t.output_dir, 'speed_limit': t.speed_limit,
+             'use_ffmpeg': t.use_ffmpeg, 'embed_meta': t.embed_meta}
+            for t in self.tasks.values()
+            if t.state not in (TaskState.DONE, TaskState.REMOVING)
+        ]
+
+    def restore(self, records):
+        """Recrea tareas guardadas como PAUSADAS (no arrancan solas; el usuario decide
+        con Reanudar). Omite las que ya existen. Devuelve las tareas creadas."""
+        restored = []
+        for r in records:
+            if self.is_busy(r['url'], r['fmt'], r['quality']):
+                continue
+            task = self.add_task(
+                r['title'], r['url'], r['fmt'], r['quality'], r['video_quality'],
+                r['audio_quality'], r['output_dir'], r['speed_limit'],
+                r['use_ffmpeg'], r['embed_meta'])
+            self._queue.remove(task.id)      # no entra a la cola: queda en pausa
+            self._set(task, TaskState.PAUSED)
+            restored.append(task)
+        return restored
+
     # ── Interno ──────────────────────────────────────────────────────────
 
     def _set(self, task, state, message=''):

@@ -182,6 +182,15 @@ class WindowMenuMixin:
             "Activado por defecto. Solo se usa cuando YouTube pide verificación; lee la "
             "sesión de Firefox, Edge, Chrome o Brave. Alternativa: cookies.txt junto a la app."))
 
+        # Cola persistente
+        self.chk_restore_queue = QCheckBox("Recordar descargas pendientes al cerrar")
+        self.chk_restore_queue.setChecked(self.restore_queue)
+        self.chk_restore_queue.toggled.connect(self._on_restore_queue_change)
+        form.addRow("Cola", field(
+            self.chk_restore_queue,
+            "Las descargas en cola, en pausa o con error vuelven al abrir la app, en "
+            "pausa. Pulsa Reanudar para continuar donde quedaron."))
+
         root.addLayout(form)
         row = QHBoxLayout(); row.addStretch()
         btn = self._btn_ghost("Cerrar"); btn.setFixedHeight(34)
