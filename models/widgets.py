@@ -33,6 +33,7 @@ class PlaylistRow(QWidget):
     def __init__(self, index, title, duration, url, thumb_url='', parent=None):
         super().__init__(parent)
         self.url        = url
+        self.index      = index          # posición en la playlist (desde 1)
         self.title_full = title
         self.thumb_url  = thumb_url
         self.setFixedHeight(56)

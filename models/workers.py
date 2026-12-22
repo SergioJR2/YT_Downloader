@@ -14,6 +14,7 @@ from .appupdate import (
 )
 from .config import LOCK_RETRIES, LOCK_RETRY_DELAY, PLAYLIST_MAX
 from .downloads import existing_download_names
+from .naming import DEFAULT_TEMPLATE, relative_outtmpl
 from .errors import (
     PAUSED_MSG,
     PauseRequested,
@@ -130,14 +131,16 @@ class ScanThread(QThread):
     done = pyqtSignal(dict)    # {clave de nombre: archivo existente}
     failed = pyqtSignal(str)
 
-    def __init__(self, folder, media_kind):
+    def __init__(self, folder, media_kind, strip_number=False):
         super().__init__()
         self.folder = folder
         self.media_kind = media_kind
+        self.strip_number = strip_number
 
     def run(self):
         try:
-            self.done.emit(existing_download_names(self.folder, self.media_kind))
+            self.done.emit(existing_download_names(
+                self.folder, self.media_kind, self.strip_number))
         except Exception as e:
             self.failed.emit(str(e))
 
@@ -231,14 +234,19 @@ class BatchThread(QThread):
                     opts, lambda ydl, u=url: ydl.extract_info(u, download=False),
                     allow_browser_cookies=self.allow_browser_cookies)
                 if info.get('_type') == 'playlist':
-                    for e in (info.get('entries') or [])[:PLAYLIST_MAX]:
-                        if not e or (e.get('title') or '') in ('[Private video]', '[Deleted video]'):
-                            continue
+                    entries = [e for e in (info.get('entries') or [])
+                               if e and (e.get('title') or '') not in
+                               ('[Private video]', '[Deleted video]')][:PLAYLIST_MAX]
+                    for pos, e in enumerate(entries, 1):
                         u = e.get('url') or (f"https://youtube.com/watch?v={e['id']}"
                                              if e.get('id') else None)
                         if u and u not in seen:
                             seen.add(u)
-                            items.append((e.get('title') or 'Sin título', u))
+                            # El tercer elemento (playlist, posición y total) sirve para
+                            # la carpeta por playlist y la numeración.
+                            items.append((e.get('title') or 'Sin título', u, {
+                                'playlist': info.get('title') or 'Playlist',
+                                'index': pos, 'total': len(entries)}))
                 elif url not in seen:
                     seen.add(url)
                     items.append((info.get('title') or 'Sin título', url))
@@ -247,13 +255,64 @@ class BatchThread(QThread):
             self.progress.emit(n, len(self.urls))
         self.done.emit(items, errors)
 
+class SearchThread(QThread):
+    """Busca en YouTube cada nombre y emite sus primeros resultados."""
+    found = pyqtSignal(str, list, str)   # nombre, resultados, error
+    done = pyqtSignal()
+
+    RESULTS = 5
+
+    def __init__(self, names, allow_browser_cookies=False):
+        super().__init__()
+        self.names = names
+        self.allow_browser_cookies = allow_browser_cookies
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        opts = {'quiet': True, 'no_warnings': True, 'no_color': True,
+                'extract_flat': 'in_playlist', 'socket_timeout': 30,
+                **get_cookie_option()}
+        for name in self.names:
+            if self._cancel:
+                break
+            results, error = [], ''
+            try:
+                query = f"ytsearch{self.RESULTS}:{name}"
+                info = run_with_auth_fallback(
+                    opts, lambda ydl, q=query: ydl.extract_info(q, download=False),
+                    allow_browser_cookies=self.allow_browser_cookies)
+                for e in info.get('entries') or []:
+                    if not e or not (e.get('url') or e.get('id')):
+                        continue
+                    thumbs = e.get('thumbnails') or []
+                    if e.get('id'):     # 320×180, sin franjas negras
+                        thumb = f"https://i.ytimg.com/vi/{e['id']}/mqdefault.jpg"
+                    else:
+                        thumb = thumbs[-1].get('url', '') if thumbs else ''
+                    results.append({
+                        'title': e.get('title') or 'Sin título',
+                        'thumbnail': thumb,
+                        'url': e.get('url') or f"https://youtube.com/watch?v={e['id']}",
+                        'duration': e.get('duration') or 0,
+                        'channel': e.get('channel') or e.get('uploader') or '',
+                    })
+            except Exception as e:
+                error = (clean_err(e) or 'Error').splitlines()[0]
+            if not self._cancel:
+                self.found.emit(name, results, error)
+        self.done.emit()
+
 class DownloadThread(QThread):
     progress = pyqtSignal(str, float, str, str)
     # No se llama "finished" para no tapar la señal nativa QThread.finished.
     task_finished = pyqtSignal(str, bool, str)
 
     def __init__(self, task_id, url, fmt, quality, output_dir, audio_quality, speed_limit,
-                 use_ffmpeg=True, allow_browser_cookies=False, embed_meta=True):
+                 use_ffmpeg=True, allow_browser_cookies=False, embed_meta=True,
+                 name_template=DEFAULT_TEMPLATE, folder=''):
         super().__init__()
         self.task_id = task_id
         self.url     = url
@@ -265,6 +324,8 @@ class DownloadThread(QThread):
         self.use_ffmpeg = use_ffmpeg
         self.allow_browser_cookies = allow_browser_cookies
         self.embed_meta = embed_meta
+        self.name_template = name_template
+        self.folder = folder
         self._pause  = False
         self._streams_done = 0     # archivos (video, audio...) ya descargados por completo
         self._streams_total = 1    # archivos que bajará yt-dlp para esta tarea
@@ -341,6 +402,9 @@ class DownloadThread(QThread):
                 'concurrent_fragment_downloads': 3,
                 # Títulos larguísimos rompen el límite de ruta de Windows
                 'trim_file_name': 150,
+                # La carpeta de destino va aparte de la plantilla: así un «%» en
+                # su ruta no se interpreta como campo de yt-dlp.
+                'paths': {'home': self.output_dir},
                 **get_cookie_option(),
             }
             # Renombrados internos de yt-dlp (.part → final): más intentos y con espera
@@ -356,7 +420,7 @@ class DownloadThread(QThread):
             if self.speed_limit > 0:
                 base['ratelimit'] = self.speed_limit * 1024
             ffmpeg = find_ffmpeg() if self.use_ffmpeg else None
-            outtmpl = os.path.join(self.output_dir, '%(title)s.%(ext)s')
+            outtmpl = relative_outtmpl(self.name_template, self.folder)
 
             if self.fmt in ('m4a', 'opus'):
                 # Descarga la pista original sin conversión ni ffmpeg.

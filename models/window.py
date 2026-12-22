@@ -22,12 +22,20 @@ from PyQt6.QtWidgets import (
 
 from .appupdate import RELEASES_URL, apply_update
 from .batch_dialog import UrlListDialog
+from .search_dialog import SongSearchDialog
 from .config import APP_VERSION, DEFAULT_CONCURRENT, DOWNLOAD_DIR
 from .downloads import download_name_key, parse_url_list
 from .runtime import find_ffmpeg, find_js_runtimes, kill_child_processes
 from .services import ytdlp_version
-from .theme import C_BG, C_BORDER
+from .theme import C_ACCENT, C_BG, C_BORDER, C_MUTED
 from .manager import DownloadManager, TaskState
+from .naming import (
+    DEFAULT_TEMPLATE,
+    build_template,
+    normalize_template,
+    preview,
+    sanitize_folder,
+)
 from .persistence import load_queue, save_queue
 from .widgets import DownloadCard
 from .menus import WindowMenuMixin
@@ -66,6 +74,11 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         self.selected_quality = self.settings.value("video_quality", "best", type=str)
         if self.selected_quality not in ('best', '1080', '720', '480'):
             self.selected_quality = 'best'
+        # Nombre de archivo: plantilla de yt-dlp (sin extensión) + opciones de playlist
+        saved_tpl = self.settings.value("name_template", DEFAULT_TEMPLATE, type=str)
+        self.name_template = (normalize_template(saved_tpl)[0] or DEFAULT_TEMPLATE)
+        self.playlist_folder = self.settings.value("playlist_folder", False, type=bool)
+        self.number_playlist = self.settings.value("number_playlist", False, type=bool)
         self.audio_quality = self.settings.value("audio_quality", 192, type=int)
         if self.audio_quality not in (128, 192, 320):
             self.audio_quality = 192
@@ -411,6 +424,51 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         self.use_browser_cookies = bool(enabled)
         self.settings.setValue("use_browser_cookies", self.use_browser_cookies)
 
+    def _current_name_template(self):
+        """Plantilla que muestra el cuadro de Ajustes (preset o personalizada)."""
+        data = self.combo_name_template.currentData()
+        return data if data is not None else self.edit_name_template.text()
+
+    def _update_name_preview(self):
+        """Ejemplo del nombre resultante; en rojo si la plantilla no es válida."""
+        template = self._current_name_template()
+        if self.playlist_folder or self.number_playlist:
+            text, err = preview(template, 'Mi playlist' if self.playlist_folder else '',
+                                3, 12, self.number_playlist, self.selected_fmt)
+        else:
+            text, err = preview(template, '', ext=self.selected_fmt)
+        if err:
+            self.lbl_name_preview.setText(f"✗  {err}")
+            self.lbl_name_preview.setStyleSheet(f"color: {C_ACCENT};")
+        else:
+            self.lbl_name_preview.setText(f"Ejemplo:  {text}")
+            self.lbl_name_preview.setStyleSheet(f"color: {C_MUTED};")
+        return err is None
+
+    def _on_name_combo_change(self, *_):
+        if self.combo_name_template.currentData() is None:
+            # Al pasar a «Personalizada», el campo parte de la plantilla en uso
+            self.edit_name_template.blockSignals(True)
+            self.edit_name_template.setText(self.name_template)
+            self.edit_name_template.blockSignals(False)
+        self._on_name_template_change()
+
+    def _on_name_template_change(self, *_):
+        self.edit_name_template.setVisible(self.combo_name_template.currentData() is None)
+        if self._update_name_preview():
+            self.name_template = normalize_template(self._current_name_template())[0]
+            self.settings.setValue("name_template", self.name_template)
+
+    def _on_playlist_folder_change(self, enabled):
+        self.playlist_folder = bool(enabled)
+        self.settings.setValue("playlist_folder", self.playlist_folder)
+        self._update_name_preview()
+
+    def _on_number_playlist_change(self, enabled):
+        self.number_playlist = bool(enabled)
+        self.settings.setValue("number_playlist", self.number_playlist)
+        self._update_name_preview()
+
     def _on_restore_queue_change(self, enabled):
         self.restore_queue = bool(enabled)
         self.settings.setValue("restore_queue", self.restore_queue)
@@ -447,7 +505,10 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
             return
         url = self.url_input.text().strip()
         if self.current_info['type'] == 'playlist':
-            items = [(r.title_full, r.url) for r in self.playlist_rows if r.is_checked()]
+            meta = lambda r: {'playlist': self.current_info.get('title') or 'Playlist',
+                              'index': r.index, 'total': self._pl_total}
+            items = [(r.title_full, r.url, meta(r))
+                     for r in self.playlist_rows if r.is_checked()]
         else:
             # Usa la URL que se ANALIZÓ, no lo que haya en la caja ahora mismo
             items = [(self.current_info['title'], self.current_info.get('url') or url)]
@@ -473,10 +534,13 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
             'items': items, 'fmt': fmt, 'q': q, 'tag': tag,
             'media_kind': media_kind, 'use_ffmpeg': use_ffmpeg,
             'output_dir': self.output_dir, 'embed_meta': self.embed_meta,
+            'name_template': self.name_template,
+            'playlist_folder': self.playlist_folder,
+            'numbered': self.number_playlist,
         }
         self.btn_dl_single.setEnabled(False)
         self.btn_dl_pl.setEnabled(False)
-        th = ScanThread(self.output_dir, media_kind)
+        th = ScanThread(self.output_dir, media_kind, strip_number=self.number_playlist)
         th.done.connect(self._on_scan_done)
         th.failed.connect(self._on_scan_failed)
         self._scan_thread = th
@@ -518,6 +582,20 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         if tasks:
             self.dl_panel.show()
             self._update_queue_label()
+
+    # ─── Buscar canciones por nombre ──────────────────────────────────────
+
+    def search_songs(self):
+        """Archivo → Buscar canciones: busca una lista de nombres y encola lo elegido."""
+        dlg = SongSearchDialog(self, allow_browser_cookies=self.use_browser_cookies,
+                               retire_thread=self.manager.retire_thread)
+        while dlg.exec() == QDialog.DialogCode.Accepted:
+            if self._queue_items(dlg.selected_items()):
+                break
+            QMessageBox.information(
+                self, "Buscar canciones",
+                "Todavía se está revisando la carpeta. Intenta de nuevo en unos segundos.")
+        dlg.deleteLater()
 
     # ─── Descarga desde una lista de enlaces (.txt) ───────────────────────
 
@@ -599,14 +677,27 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         tag, media_kind = pending['tag'], pending['media_kind']
         use_ffmpeg, output_dir = pending['use_ffmpeg'], pending['output_dir']
         embed_meta = pending.get('embed_meta', True)
+        name_template = pending.get('name_template', DEFAULT_TEMPLATE)
+        playlist_folder = pending.get('playlist_folder', False)
+        numbered = pending.get('numbered', False)
 
         # Nombres de tareas activas, en cola, pausadas o fallidas: dos archivos del
-        # mismo tipo con el mismo título no deben colisionar.
-        reserved_names = self.manager.reserved_names(output_dir)
+        # mismo tipo con el mismo título no deben colisionar (por carpeta final).
+        reserved_by_dir = {}
         skipped_existing = []
         skipped_reserved = []
         enqueued = 0
-        for title, u in items:
+        for entry in items:
+            title, u = entry[0], entry[1]
+            meta = entry[2] if len(entry) > 2 else {}
+            in_playlist = bool(meta.get('playlist'))
+            folder = sanitize_folder(meta['playlist']) if playlist_folder and in_playlist else ''
+            task_template = build_template(
+                name_template, meta.get('index', 0), meta.get('total', 0),
+                numbered and in_playlist)
+            target_dir = os.path.join(output_dir, folder) if folder else output_dir
+            reserved_names = reserved_by_dir.setdefault(
+                target_dir, self.manager.reserved_names(target_dir))
             name_key = download_name_key(title)
             existing_file = existing_names.get(name_key)
             if existing_file:
@@ -622,7 +713,8 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
                 title=title, url=u, fmt=fmt, quality=q,
                 video_quality=self.selected_quality, audio_quality=self.audio_quality,
                 output_dir=output_dir, speed_limit=self.speed_limit,
-                use_ffmpeg=use_ffmpeg, embed_meta=embed_meta)
+                use_ffmpeg=use_ffmpeg, embed_meta=embed_meta,
+                name_template=task_template, folder=folder)
             self._add_card(task)
             reserved_names.add(reservation)
             enqueued += 1
@@ -732,7 +824,7 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         # Hilos auxiliares: si siguen vivos al destruir la ventana, Qt aborta con
         # "QThread: Destroyed while thread is still running".
         for th in (self.fetch_thread, getattr(self, '_upd', None), self._scan_thread,
-                   self._app_check, self._app_dl):
+                   self._app_check, self._app_dl, *self.manager._finished_threads):
             if th is not None and th.isRunning():
                 if hasattr(th, 'cancel'):
                     th.cancel()

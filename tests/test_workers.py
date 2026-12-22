@@ -70,3 +70,22 @@ def test_entry_thumbnail_falls_back_to_youtube_id():
     assert entry_thumbnail({'id': 'abc123', 'url': 'https://youtu.be/abc123'}) \
         == 'https://i.ytimg.com/vi/abc123/mqdefault.jpg'
     assert entry_thumbnail({'id': 'x', 'url': 'https://tiktok.com/x'}) == ''
+
+
+def test_outtmpl_uses_template_and_folder_with_separate_home(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(workers, 'find_ffmpeg', lambda: '/usr/bin/ffmpeg')
+    monkeypatch.setattr(workers, 'get_cookie_option', lambda: {})
+    monkeypatch.setattr(
+        workers, 'run_with_auth_fallback',
+        lambda base, action, allow_browser_cookies=False: captured.update(base))
+    DownloadThread('t', 'https://x/v', 'mp3', 'best', '/tmp/50%', 192, 0, True,
+                   False, name_template='03 - %(uploader)s - %(title)s',
+                   folder='Mi playlist').run()
+    assert captured['outtmpl'] == 'Mi playlist/03 - %(uploader)s - %(title)s.%(ext)s'
+    assert captured['paths'] == {'home': '/tmp/50%'}
+
+
+def test_default_outtmpl_is_just_the_title(monkeypatch):
+    opts = _options_for(monkeypatch, 'mp4')
+    assert opts['outtmpl'] == '%(title)s.%(ext)s'

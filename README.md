@@ -53,6 +53,7 @@ Este script:
 - `services.py` reúne la lógica de yt-dlp, autenticación y actualizaciones.
 - `errors.py` normaliza y clasifica errores.
 - `workers.py` ejecuta análisis, revisión de duplicados, descargas y actualizaciones en hilos.
+- `naming.py` valida las plantillas de nombre, arma la carpeta por playlist y la numeración, y genera la vista previa.
 - `downloads.py` compara los títulos con nombres de archivos existentes (incluye subcarpetas), ignorando etiquetas de relleno como «Official Video».
 - `appupdate.py` consulta GitHub Releases, descarga, verifica y aplica las actualizaciones de la app.
 - `menus.py` construye la barra de menú y la ventana de Ajustes.
@@ -109,6 +110,32 @@ https://www.youtube.com/playlist?list=PLxxxx
 - Se ignoran líneas vacías y enlaces repetidos.
 - Se aplica la misma revisión de duplicados que en una descarga normal.
 - Al terminar, un aviso lista los enlaces que no se pudieron usar y el motivo.
+
+### Buscar canciones por nombre
+
+**Archivo → Buscar canciones por nombre…** (`Ctrl+B`): pega los nombres, uno por línea, y pulsa **Buscar**. Cada canción muestra hasta 5 resultados de YouTube (el primero queda elegido), con su miniatura en la tabla y en la lista desplegable. Cambia o desmarca los que quieras y pulsa **Agregar a la cola**. Se usa el formato elegido en la ventana principal.
+
+### Nombre de archivo y carpeta por playlist
+
+En **Ajustes → Opciones de descarga** puedes elegir cómo se llaman los archivos. Debajo se muestra un ejemplo en vivo del resultado.
+
+| Plantilla | Resultado |
+|-----------|-----------|
+| `%(title)s` *(predeterminada)* | `Canción.mp3` |
+| `%(uploader)s - %(title)s` | `Artista - Canción.mp3` |
+| `%(title)s [%(id)s]` | `Canción [dQw4w9WgXcQ].mp3` |
+| `%(upload_date>%Y-%m-%d)s - %(title)s` | `2024-01-31 - Canción.mp3` |
+
+También puedes escribir una **personalizada** con cualquier [campo de yt-dlp](https://github.com/yt-dlp/yt-dlp#output-template). Reglas: sin extensión (la app la añade), debe incluir `%(title)s` o `%(id)s`, y no admite rutas absolutas, `..` ni caracteres que Windows no permite. Se pueden usar subcarpetas con `/`, p. ej. `%(uploader)s/%(title)s`.
+
+Para videos que vienen de una **playlist** (también con «Descargar varios enlaces»):
+
+- **Crear una carpeta por playlist:** `Descargas_YouTube\Nombre de la playlist\…`
+- **Numerar los videos:** `03 - Canción.mp3`. El número es la posición en la playlist original (no en tu selección) y lleva ceros según el tamaño (`03` o `003`), así se ordenan bien.
+
+Un video suelto no lleva carpeta ni número. Los cambios solo afectan a las descargas nuevas; las que ya están en la lista conservan el nombre con el que se crearon.
+
+> Con una plantilla distinta de la predeterminada, el aviso «ya existe un archivo con ese nombre» solo reconoce el título (con la numeración activada también ignora el «03 - »). Si el archivo exacto ya existe, yt-dlp no lo descarga de nuevo.
 
 ### Cola persistente
 

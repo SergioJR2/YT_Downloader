@@ -9,6 +9,7 @@ import logging
 import os
 
 from .config import LIBS_ROOT
+from .naming import DEFAULT_TEMPLATE, is_safe_folder, normalize_template
 
 log = logging.getLogger("yt_downloader")
 
@@ -21,6 +22,8 @@ _FIELDS = {
     'audio_quality': int, 'output_dir': str, 'speed_limit': int,
     'use_ffmpeg': bool, 'embed_meta': bool,
 }
+# Campos añadidos después: si faltan en un archivo antiguo, se usa el valor por defecto.
+_OPTIONAL = {'name_template': (str, DEFAULT_TEMPLATE), 'folder': (str, '')}
 _VALID_FORMATS = ('mp4', 'mp3', 'm4a', 'opus')
 
 
@@ -38,7 +41,17 @@ def validate_record(raw):
         elif not isinstance(value, kind):
             return None
         record[key] = value
+    for key, (kind, default) in _OPTIONAL.items():
+        value = raw.get(key, default)
+        if not isinstance(value, kind):
+            return None
+        record[key] = value
     if record['fmt'] not in _VALID_FORMATS:
+        return None
+    # Un archivo editado a mano no debe poder sacar la descarga de su carpeta.
+    if normalize_template(record['name_template'])[1] is not None:
+        return None
+    if record['folder'] and not is_safe_folder(record['folder']):
         return None
     if not record['url'].lower().startswith(('http://', 'https://')):
         return None

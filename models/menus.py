@@ -8,15 +8,17 @@ from PyQt6.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QSpinBox,
     QVBoxLayout,
 )
 
 from .config import APP_VERSION, GITHUB_REPO, MAX_CONCURRENT
+from .naming import PRESETS
 from .runtime import find_ffmpeg
 from .services import ytdlp_version
-from .theme import C_BG, C_BORDER, C_MUTED, C_SURF2, C_SURF3, C_SURFACE, C_TEXT
+from .theme import C_ACCENT, C_BG, C_BORDER, C_MUTED, C_SURF2, C_SURF3, C_SURFACE, C_TEXT
 
 _GITHUB_URL = f"https://github.com/{GITHUB_REPO}"
 
@@ -54,6 +56,8 @@ class WindowMenuMixin:
         m.addAction(act("Cambiar carpeta de descarga…", self._choose_output_dir, "Ctrl+O"))
         m.addAction(act("Descarga masiva de enlaces…", self.load_url_list, "Ctrl+L",
                         tip="Pega una lista de enlaces (o cárgala desde un .txt) y envíalos a la cola."))
+        m.addAction(act("Buscar canciones por nombre…", self.search_songs, "Ctrl+B",
+                        tip="Pega nombres de canciones, búscalas en YouTube y elige cuáles descargar."))
         m.addAction(act("Abrir carpeta de descargas", self.open_folder, "Ctrl+D"))
         m.addSeparator()
         m.addAction(act("Salir", self.close, "Ctrl+Q"))
@@ -90,6 +94,7 @@ class WindowMenuMixin:
 
     # ── Ajustes ──────────────────────────────────────────────────────────
     def show_settings(self):
+        self._update_name_preview()
         self._settings_dlg.show()
         self._settings_dlg.raise_()
         self._settings_dlg.activateWindow()
@@ -104,6 +109,8 @@ class WindowMenuMixin:
             QDialog {{ background: {C_BG}; }}
             QLabel {{ color: {C_TEXT}; }}
             QCheckBox {{ color: {C_TEXT}; }}
+            QLineEdit {{ background: {C_SURF2}; border: 1px solid {C_BORDER};
+                border-radius: 7px; color: {C_TEXT}; padding: 0 8px; min-height: 30px; }}
             QSpinBox, QComboBox {{ background: {C_SURF2}; border: 1px solid {C_BORDER};
                 border-radius: 7px; color: {C_TEXT}; padding: 0 8px; min-height: 30px; }}
             QSpinBox::up-button, QSpinBox::down-button {{
@@ -152,6 +159,44 @@ class WindowMenuMixin:
         self.spin_speed.valueChanged.connect(self._on_speed_change)
         form.addRow("Límite de velocidad",
                     field(self.spin_speed, "0 = sin límite. El valor se aplica a cada descarga."))
+
+        # Nombre de archivo y carpetas de playlist
+        self.combo_name_template = QComboBox()
+        for label, template in PRESETS:
+            self.combo_name_template.addItem(label, template)
+        self.combo_name_template.addItem("Personalizada…", None)
+        self.edit_name_template = QLineEdit(self.name_template)
+        self.edit_name_template.setPlaceholderText("%(uploader)s - %(title)s")
+        idx = self.combo_name_template.findData(self.name_template)
+        self.combo_name_template.setCurrentIndex(
+            idx if idx >= 0 else self.combo_name_template.count() - 1)
+        self.edit_name_template.setVisible(self.combo_name_template.currentData() is None)
+        self.lbl_name_preview = hint("")
+        self.combo_name_template.currentIndexChanged.connect(self._on_name_combo_change)
+        self.edit_name_template.textChanged.connect(self._on_name_template_change)
+        name_box = QVBoxLayout(); name_box.setSpacing(3)
+        name_box.addWidget(self.combo_name_template)
+        name_box.addWidget(self.edit_name_template)
+        name_box.addWidget(self.lbl_name_preview)
+        name_box.addWidget(hint(
+            "Campos: %(title)s título · %(uploader)s canal · %(id)s ID · "
+            "%(upload_date>%Y-%m-%d)s fecha. Sin extensión. Con una plantilla distinta "
+            "a la predeterminada, el aviso de «ya existe» solo reconoce el título."))
+        form.addRow("Nombre del archivo", name_box)
+
+        self.chk_playlist_folder = QCheckBox("Crear una carpeta por playlist")
+        self.chk_playlist_folder.setChecked(self.playlist_folder)
+        self.chk_playlist_folder.toggled.connect(self._on_playlist_folder_change)
+        self.chk_number_playlist = QCheckBox("Numerar los videos (01 - …)")
+        self.chk_number_playlist.setChecked(self.number_playlist)
+        self.chk_number_playlist.toggled.connect(self._on_number_playlist_change)
+        pl_box = QVBoxLayout(); pl_box.setSpacing(4)
+        pl_box.addWidget(self.chk_playlist_folder)
+        pl_box.addWidget(self.chk_number_playlist)
+        pl_box.addWidget(hint(
+            "Solo para videos que vienen de una playlist (también en «varios enlaces»). "
+            "El número es la posición en la playlist original."))
+        form.addRow("Playlists", pl_box)
 
         # Carátula y metadatos
         self.chk_embed_meta = QCheckBox("Incrustar carátula y metadatos en MP3")

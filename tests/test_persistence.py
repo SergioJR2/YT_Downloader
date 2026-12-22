@@ -7,6 +7,7 @@ GOOD = {
     'title': 'Canción', 'url': 'https://y/1', 'fmt': 'mp3', 'quality': '192',
     'video_quality': 'best', 'audio_quality': 192, 'output_dir': '/tmp/x',
     'speed_limit': 0, 'use_ffmpeg': True, 'embed_meta': True,
+    'name_template': '%(title)s', 'folder': '',
 }
 
 
@@ -41,6 +42,11 @@ def test_invalid_records_are_dropped(tmp_path):
         {**GOOD, 'audio_quality': True},
         {**GOOD, 'output_dir': ''},
         {k: v for k, v in GOOD.items() if k != 'title'},
+        {**GOOD, 'name_template': '../%(title)s'},      # intento de salir de la carpeta
+        {**GOOD, 'name_template': 'sin campos'},
+        {**GOOD, 'folder': '../otra'},
+        {**GOOD, 'folder': 'a/b'},
+        {**GOOD, 'name_template': 5},
     ]
     path = tmp_path / "queue.json"
     path.write_text(json.dumps({'version': QUEUE_VERSION, 'tasks': bad + [GOOD]}))
@@ -96,3 +102,20 @@ def test_restore_skips_duplicates_and_resume_all_starts_them():
     assert len(mgr.restore([GOOD, GOOD])) == 1
     mgr.resume_all()
     assert len(started) == 1
+
+
+def test_old_queue_without_naming_fields_still_loads():
+    old = {k: v for k, v in GOOD.items() if k not in ('name_template', 'folder')}
+    assert validate_record(old) == GOOD
+
+
+def test_naming_fields_roundtrip_through_snapshot_and_restore():
+    mgr = DownloadManager(2, thread_factory=lambda t, c: None)
+    mgr.add_task("a", "https://y/a", "mp3", "192", "best", 192, "/tmp/x", 0, True,
+                 name_template="03 - %(uploader)s - %(title)s", folder="Mi playlist")
+    snap = mgr.snapshot()
+    assert snap[0]['name_template'] == "03 - %(uploader)s - %(title)s"
+    assert snap[0]['folder'] == "Mi playlist"
+    other = DownloadManager(2, thread_factory=lambda t, c: None)
+    (task,) = other.restore([validate_record(snap[0])])
+    assert task.folder == "Mi playlist" and task.name_template == snap[0]['name_template']

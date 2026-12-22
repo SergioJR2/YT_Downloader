@@ -3,6 +3,8 @@ import os
 import re
 import unicodedata
 
+from .naming import strip_number_prefix
+
 _INCOMPLETE_SUFFIXES = {'.part', '.ytdl', '.temp'}
 _VIDEO_SUFFIXES = {
     '.mp4', '.mkv', '.webm', '.mov', '.avi', '.m4v', '.flv', '.wmv',
@@ -90,12 +92,15 @@ def _skip_dir(name):
     return name.startswith(('.', '$')) or name.casefold() == 'system volume information'
 
 
-def existing_download_names(folder, media_kind):
+def existing_download_names(folder, media_kind, strip_number=False):
     """Devuelve los nombres existentes del tipo de medio solicitado, buscando
     también dentro de las subcarpetas.
 
     El valor de cada entrada es el nombre del archivo, o su ruta relativa a
-    `folder` cuando está en una subcarpeta (para mostrarlo en los avisos)."""
+    `folder` cuando está en una subcarpeta (para mostrarlo en los avisos).
+
+    Con `strip_number`, un nombre como «03 - Canción» también se reconoce como
+    «Canción» (así se detectan los archivos de playlists numeradas)."""
     suffixes = _VIDEO_SUFFIXES if media_kind == 'video' else _AUDIO_SUFFIXES
     root = os.path.abspath(folder)
 
@@ -114,11 +119,31 @@ def existing_download_names(folder, media_kind):
                 continue
             if extension.casefold() not in suffixes:
                 continue
-            key = download_name_key(stem)
-            if key:
-                shown = name if rel_dir == '.' else os.path.join(rel_dir, name)
-                found.setdefault(key, shown)
+            keys = [download_name_key(stem)]
+            if strip_number:
+                rest = strip_number_prefix(stem)
+                if rest:
+                    keys.append(download_name_key(rest))
+            shown = name if rel_dir == '.' else os.path.join(rel_dir, name)
+            for key in keys:
+                if key:
+                    found.setdefault(key, shown)
     return found
+
+
+def parse_name_list(text):
+    """Nombres de canciones, uno por línea. Ignora vacías, comentarios (#) y
+    repetidos, y quita la numeración tipo «1. » o «2) »."""
+    names, seen = [], set()
+    for raw in text.splitlines():
+        line = raw.strip().lstrip('\ufeff')
+        if not line or line.startswith('#'):
+            continue
+        line = re.sub(r'^\d{1,3}[.)]\s+', '', line)
+        if line.casefold() not in seen:
+            seen.add(line.casefold())
+            names.append(line)
+    return names
 
 
 def parse_url_list(text):

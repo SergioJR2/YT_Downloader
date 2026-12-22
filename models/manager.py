@@ -14,6 +14,7 @@ from PyQt6.QtCore import QCoreApplication, QObject, QTimer, pyqtSignal
 from .config import DEFAULT_CONCURRENT, MAX_CONCURRENT
 from .downloads import download_name_key
 from .errors import PAUSED_MSG
+from .naming import DEFAULT_TEMPLATE
 from .runtime import kill_child_processes
 from .workers import DownloadThread
 
@@ -45,7 +46,14 @@ class DownloadTask:
     speed_limit: int
     use_ffmpeg: bool
     embed_meta: bool = True   # incrustar carátula y metadatos (solo MP3 con ffmpeg)
+    name_template: str = DEFAULT_TEMPLATE   # plantilla final (ya con el «NN - » si procede)
+    folder: str = ''          # subcarpeta de la playlist dentro de output_dir ('' = ninguna)
     state: TaskState = TaskState.QUEUED
+
+    @property
+    def target_dir(self):
+        """Carpeta donde acabará el archivo."""
+        return os.path.join(self.output_dir, self.folder) if self.folder else self.output_dir
 
     @property
     def media_kind(self):
@@ -56,7 +64,8 @@ def _make_thread(task, allow_browser_cookies):
     return DownloadThread(
         task.id, task.url, task.fmt, task.video_quality, task.output_dir,
         task.audio_quality, task.speed_limit, task.use_ffmpeg,
-        allow_browser_cookies=allow_browser_cookies, embed_meta=task.embed_meta)
+        allow_browser_cookies=allow_browser_cookies, embed_meta=task.embed_meta,
+        name_template=task.name_template, folder=task.folder)
 
 
 class DownloadManager(QObject):
@@ -110,15 +119,16 @@ class DownloadManager(QObject):
         """True si hay descargas activas o en cola."""
         return bool(self._threads or self._queue)
 
-    def reserved_names(self, output_dir):
-        """(tipo, clave de nombre) de las tareas no terminadas de esa carpeta, para
-        que dos archivos del mismo tipo con el mismo título no colisionen."""
-        folder = os.path.normcase(os.path.abspath(output_dir))
+    def reserved_names(self, target_dir):
+        """(tipo, clave de nombre) de las tareas no terminadas que van a esa carpeta
+        (la final, con la subcarpeta de playlist si la hay), para que dos archivos
+        del mismo tipo con el mismo título no colisionen."""
+        folder = os.path.normcase(os.path.abspath(target_dir))
         return {
             (t.media_kind, download_name_key(t.title))
             for t in self.tasks.values()
             if t.state is not TaskState.DONE
-            and os.path.normcase(os.path.abspath(t.output_dir)) == folder
+            and os.path.normcase(os.path.abspath(t.target_dir)) == folder
         }
 
     def is_busy(self, url, fmt, quality):
@@ -131,7 +141,8 @@ class DownloadManager(QObject):
     # ── Alta y control ───────────────────────────────────────────────────
 
     def add_task(self, title, url, fmt, quality, video_quality, audio_quality,
-                 output_dir, speed_limit, use_ffmpeg, embed_meta=True):
+                 output_dir, speed_limit, use_ffmpeg, embed_meta=True,
+                 name_template=DEFAULT_TEMPLATE, folder=''):
         """Crea la tarea y la deja en cola. Después hay que llamar a pump()."""
         self._seq += 1
         task = DownloadTask(
@@ -139,7 +150,7 @@ class DownloadManager(QObject):
             title=title, url=url, fmt=fmt, quality=quality,
             video_quality=video_quality, audio_quality=audio_quality,
             output_dir=output_dir, speed_limit=speed_limit, use_ffmpeg=use_ffmpeg,
-            embed_meta=embed_meta)
+            embed_meta=embed_meta, name_template=name_template, folder=folder)
         self.tasks[task.id] = task
         self._queue.append(task.id)
         return task
@@ -229,7 +240,8 @@ class DownloadManager(QObject):
             {'title': t.title, 'url': t.url, 'fmt': t.fmt, 'quality': t.quality,
              'video_quality': t.video_quality, 'audio_quality': t.audio_quality,
              'output_dir': t.output_dir, 'speed_limit': t.speed_limit,
-             'use_ffmpeg': t.use_ffmpeg, 'embed_meta': t.embed_meta}
+             'use_ffmpeg': t.use_ffmpeg, 'embed_meta': t.embed_meta,
+             'name_template': t.name_template, 'folder': t.folder}
             for t in self.tasks.values()
             if t.state not in (TaskState.DONE, TaskState.REMOVING)
         ]
@@ -244,7 +256,7 @@ class DownloadManager(QObject):
             task = self.add_task(
                 r['title'], r['url'], r['fmt'], r['quality'], r['video_quality'],
                 r['audio_quality'], r['output_dir'], r['speed_limit'],
-                r['use_ffmpeg'], r['embed_meta'])
+                r['use_ffmpeg'], r['embed_meta'], r['name_template'], r['folder'])
             self._queue.remove(task.id)      # no entra a la cola: queda en pausa
             self._set(task, TaskState.PAUSED)
             restored.append(task)
