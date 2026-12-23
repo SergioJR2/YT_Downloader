@@ -23,8 +23,8 @@ _FIELDS = {
     'use_ffmpeg': bool, 'embed_meta': bool,
 }
 # Campos añadidos después: si faltan en un archivo antiguo, se usa el valor por defecto.
-_OPTIONAL = {'name_template': (str, DEFAULT_TEMPLATE), 'folder': (str, '')}
-_VALID_FORMATS = ('mp4', 'mp3', 'm4a', 'opus')
+_OPTIONAL = {'name_template': (str, DEFAULT_TEMPLATE), 'folder': (str, ''), 'subs': (str, '')}
+_VALID_FORMATS = ('mp4', 'mp3', 'm4a', 'opus', 'srt')
 
 
 def validate_record(raw):

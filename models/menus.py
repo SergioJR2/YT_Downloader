@@ -224,6 +224,18 @@ class WindowMenuMixin:
             "El número es la posición en la playlist original."))
         form.addRow("Playlists", pl_box)
 
+        # Subtítulos (solo MP4)
+        self.combo_subs = QComboBox()
+        for label, value in (("No descargar", ""), ("Español", "es"),
+                             ("Inglés", "en"), ("Español e inglés", "es,en")):
+            self.combo_subs.addItem(label, value)
+        self.combo_subs.setCurrentIndex(max(0, self.combo_subs.findData(self.subs)))
+        self.combo_subs.currentIndexChanged.connect(self._on_subs_change)
+        form.addRow("Subtítulos", field(
+            self.combo_subs,
+            "Solo MP4. Se guardan junto al video (.srt; .vtt sin ffmpeg). "
+            "Si el autor no subió, se usan los automáticos."))
+
         # Carátula y metadatos
         self.chk_embed_meta = QCheckBox("Incrustar carátula y metadatos en MP3")
         self.chk_embed_meta.setChecked(self.embed_meta)

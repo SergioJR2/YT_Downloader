@@ -48,6 +48,7 @@ class DownloadTask:
     embed_meta: bool = True   # incrustar carátula y metadatos (solo MP3 con ffmpeg)
     name_template: str = DEFAULT_TEMPLATE   # plantilla final (ya con el «NN - » si procede)
     folder: str = ''          # subcarpeta de la playlist dentro de output_dir ('' = ninguna)
+    subs: str = ''             # idiomas de subtítulos ('' = no descargar)
     state: TaskState = TaskState.QUEUED
 
     @property
@@ -57,6 +58,8 @@ class DownloadTask:
 
     @property
     def media_kind(self):
+        if self.fmt == 'srt':
+            return 'subs'
         return 'video' if self.fmt == 'mp4' else 'audio'
 
 
@@ -65,7 +68,7 @@ def _make_thread(task, allow_browser_cookies):
         task.id, task.url, task.fmt, task.video_quality, task.output_dir,
         task.audio_quality, task.speed_limit, task.use_ffmpeg,
         allow_browser_cookies=allow_browser_cookies, embed_meta=task.embed_meta,
-        name_template=task.name_template, folder=task.folder)
+        name_template=task.name_template, folder=task.folder, subs=task.subs)
 
 
 class DownloadManager(QObject):
@@ -142,7 +145,7 @@ class DownloadManager(QObject):
 
     def add_task(self, title, url, fmt, quality, video_quality, audio_quality,
                  output_dir, speed_limit, use_ffmpeg, embed_meta=True,
-                 name_template=DEFAULT_TEMPLATE, folder=''):
+                 name_template=DEFAULT_TEMPLATE, folder='', subs=''):
         """Crea la tarea y la deja en cola. Después hay que llamar a pump()."""
         self._seq += 1
         task = DownloadTask(
@@ -150,7 +153,7 @@ class DownloadManager(QObject):
             title=title, url=url, fmt=fmt, quality=quality,
             video_quality=video_quality, audio_quality=audio_quality,
             output_dir=output_dir, speed_limit=speed_limit, use_ffmpeg=use_ffmpeg,
-            embed_meta=embed_meta, name_template=name_template, folder=folder)
+            embed_meta=embed_meta, name_template=name_template, folder=folder, subs=subs)
         self.tasks[task.id] = task
         self._queue.append(task.id)
         return task
@@ -241,7 +244,7 @@ class DownloadManager(QObject):
              'video_quality': t.video_quality, 'audio_quality': t.audio_quality,
              'output_dir': t.output_dir, 'speed_limit': t.speed_limit,
              'use_ffmpeg': t.use_ffmpeg, 'embed_meta': t.embed_meta,
-             'name_template': t.name_template, 'folder': t.folder}
+             'name_template': t.name_template, 'folder': t.folder, 'subs': t.subs}
             for t in self.tasks.values()
             if t.state not in (TaskState.DONE, TaskState.REMOVING)
         ]
@@ -256,7 +259,7 @@ class DownloadManager(QObject):
             task = self.add_task(
                 r['title'], r['url'], r['fmt'], r['quality'], r['video_quality'],
                 r['audio_quality'], r['output_dir'], r['speed_limit'],
-                r['use_ffmpeg'], r['embed_meta'], r['name_template'], r['folder'])
+                r['use_ffmpeg'], r['embed_meta'], r['name_template'], r['folder'], r.get('subs', ''))
             self._queue.remove(task.id)      # no entra a la cola: queda en pausa
             self._set(task, TaskState.PAUSED)
             restored.append(task)
@@ -283,7 +286,7 @@ class DownloadManager(QObject):
             if task.state is TaskState.REMOVING:
                 self._discard(task_id)
             elif ok:
-                self._set(task, TaskState.DONE)
+                self._set(task, TaskState.DONE, message)
             elif message == PAUSED_MSG:
                 self._set(task, TaskState.PAUSED)
             else:

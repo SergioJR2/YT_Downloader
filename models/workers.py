@@ -312,7 +312,7 @@ class DownloadThread(QThread):
 
     def __init__(self, task_id, url, fmt, quality, output_dir, audio_quality, speed_limit,
                  use_ffmpeg=True, allow_browser_cookies=False, embed_meta=True,
-                 name_template=DEFAULT_TEMPLATE, folder=''):
+                 name_template=DEFAULT_TEMPLATE, folder='', subs=''):
         super().__init__()
         self.task_id = task_id
         self.url     = url
@@ -326,6 +326,7 @@ class DownloadThread(QThread):
         self.embed_meta = embed_meta
         self.name_template = name_template
         self.folder = folder
+        self.subs = subs            # '' = sin subtítulos; 'es', 'en' o 'es,en'
         self._pause  = False
         self._streams_done = 0     # archivos (video, audio...) ya descargados por completo
         self._streams_total = 1    # archivos que bajará yt-dlp para esta tarea
@@ -374,6 +375,51 @@ class DownloadThread(QThread):
         ydl.add_post_processor(_CountStreams(ydl), when='before_dl')
         return ydl.download([self.url])
 
+    def _download_subs(self, base, ffmpeg):
+        """Segunda pasada solo para los subtítulos. Si falla, el video ya está
+        guardado: se devuelve un aviso en vez de marcar la descarga como error."""
+        codes = {'es': ['es', 'es-419', 'es-ES', 'es-US'],
+                 'en': ['en', 'en-US', 'en-GB']}
+        found = []
+
+        def action(ydl):
+            from yt_dlp.postprocessor.common import PostProcessor
+
+            class _Found(PostProcessor):
+                def run(self, information):
+                    found.extend(information.get('requested_subtitles') or {})
+                    return [], information
+
+            ydl.add_post_processor(_Found(ydl), when='before_dl')
+            return ydl.download([self.url])
+
+        opts = {
+            **base,
+            'skip_download': True,
+            'ignore_no_formats_error': True,
+            'writethumbnail': False,
+            'writesubtitles': True,        # subidos por el autor
+            'writeautomaticsub': True,     # y los automáticos si no hay
+            'subtitleslangs': [c for lang in self.subs.split(',')
+                               for c in codes.get(lang, [])],
+            'subtitlesformat': 'srt/vtt/best',
+            'postprocessors': [{'key': 'FFmpegSubtitlesConvertor', 'format': 'srt',
+                                'when': 'before_dl'}] if ffmpeg else [],
+        }
+        self.progress.emit(self.task_id, 100, 'Bajando subtítulos…', 'processing')
+        try:
+            run_with_auth_fallback(
+                opts, action, allow_browser_cookies=self.allow_browser_cookies)
+        except Exception as e:
+            if self._pause:
+                raise
+            prefix = '' if self.fmt == 'srt' else 'Video listo, pero '
+            return prefix + 'fallaron los subtítulos: ' + clean_err(e)
+        if found:
+            return ''
+        prefix = '' if self.fmt == 'srt' else 'Video listo. '
+        return prefix + 'No hay subtítulos en ese idioma.'
+
     @staticmethod
     def _fmt_eta(seconds):
         m, sec = divmod(int(seconds), 60)
@@ -421,6 +467,11 @@ class DownloadThread(QThread):
                 base['ratelimit'] = self.speed_limit * 1024
             ffmpeg = find_ffmpeg() if self.use_ffmpeg else None
             outtmpl = relative_outtmpl(self.name_template, self.folder)
+
+            if self.fmt == 'srt':      # solo subtítulos: no se baja video ni audio
+                problem = self._download_subs(base, ffmpeg)
+                self.task_finished.emit(self.task_id, not problem, problem)
+                return
 
             if self.fmt in ('m4a', 'opus'):
                 # Descarga la pista original sin conversión ni ffmpeg.
@@ -509,7 +560,10 @@ class DownloadThread(QThread):
                         if self._pause:
                             raise
                         self.msleep(100)
-            self.task_finished.emit(self.task_id, True, '')
+            note = ''
+            if self.subs and self.fmt == 'mp4':
+                note = self._download_subs(base, ffmpeg)
+            self.task_finished.emit(self.task_id, True, note)
         except Exception as e:
             if self._pause:
                 self.task_finished.emit(self.task_id, False, PAUSED_MSG)

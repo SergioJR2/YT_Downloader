@@ -101,6 +101,8 @@ def existing_download_names(folder, media_kind, strip_number=False):
 
     Con `strip_number`, un nombre como «03 - Canción» también se reconoce como
     «Canción» (así se detectan los archivos de playlists numeradas)."""
+    if media_kind == 'subs':   # yt-dlp ya conserva los subtítulos existentes
+        return {}
     suffixes = _VIDEO_SUFFIXES if media_kind == 'video' else _AUDIO_SUFFIXES
     root = os.path.abspath(folder)
 

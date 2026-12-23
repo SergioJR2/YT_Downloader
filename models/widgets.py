@@ -313,9 +313,10 @@ class DownloadCard(QFrame):
         self.lbl_status.setText(text)
         self.lbl_status.setStyleSheet(f"color: {color}; background: transparent; border: none;")
 
-    def set_done(self):
+    def set_done(self, note=''):
         self.btn_action.hide()
-        self.bar.setValue(100); self.lbl_pct.setText("100%"); self.lbl_speed.setText("")
+        self.bar.setValue(100); self.lbl_pct.setText("100%"); self.lbl_speed.setText(note if len(note) <= 95 else note[:92] + '…')
+        self.lbl_speed.setToolTip(note)
         self.lbl_status.setText("✓  Listo")
         self.lbl_status.setStyleSheet(f"color: {C_SUCCESS}; background: transparent; border: none;")
         self.bar.setStyleSheet(f"""

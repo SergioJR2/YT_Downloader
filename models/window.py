@@ -70,7 +70,7 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         self._pl_items        = []
         self._pl_total        = 0
         self.selected_fmt     = self.settings.value("format", "mp4", type=str)
-        if self.selected_fmt not in ('mp4', 'mp3', 'm4a', 'opus'):
+        if self.selected_fmt not in ('mp4', 'mp3', 'm4a', 'opus', 'srt'):
             self.selected_fmt = 'mp4'
         self.selected_quality = self.settings.value("video_quality", "best", type=str)
         if self.selected_quality not in ('best', '1080', '720', '480'):
@@ -89,6 +89,9 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
             "use_browser_cookies", True, type=bool)
         # Incrustar carátula y metadatos (título, artista...) en los MP3
         self.embed_meta = self.settings.value("embed_meta", True, type=bool)
+        self.subs = self.settings.value("subtitles", "", type=str)
+        if self.subs not in ('', 'es', 'en', 'es,en'):
+            self.subs = ''
         self._ffmpeg_available = bool(find_ffmpeg())
         self.use_ffmpeg = self.settings.value(
             "use_ffmpeg", self._ffmpeg_available, type=bool) and self._ffmpeg_available
@@ -502,6 +505,10 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         self.settings.setValue("restore_queue", self.restore_queue)
         self._save_queue()       # si se desactiva, se borra lo guardado
 
+    def _on_subs_change(self, _index):
+        self.subs = self.combo_subs.currentData()
+        self.settings.setValue("subtitles", self.subs)
+
     def _on_embed_meta_change(self, enabled):
         self.embed_meta = enabled
         self.settings.setValue("embed_meta", enabled)
@@ -552,16 +559,19 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
 
         fmt = self.selected_fmt
         q = str(self.audio_quality) if fmt == 'mp3' else self.selected_quality
+        if fmt == 'srt':
+            q = self.combo_srt_lang.currentData()
         use_ffmpeg = self.use_ffmpeg and self._ffmpeg_available
         tag = self._task_tag(fmt, q, use_ffmpeg)
 
-        media_kind = 'video' if fmt == 'mp4' else 'audio'
+        media_kind = {'mp4': 'video', 'srt': 'subs'}.get(fmt, 'audio')
         # Se guardan los valores de AHORA: si el usuario cambia formato o carpeta
         # mientras se revisa, la descarga sigue siendo la que pidió.
         self._pending_start = {
             'items': items, 'fmt': fmt, 'q': q, 'tag': tag,
             'media_kind': media_kind, 'use_ffmpeg': use_ffmpeg,
             'output_dir': self.output_dir, 'embed_meta': self.embed_meta,
+            'subs': q if fmt == 'srt' else (self.subs if fmt == 'mp4' else ''),
             'name_template': self.name_template,
             'playlist_folder': self.playlist_folder,
             'numbered': self.number_playlist,
@@ -578,6 +588,8 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
     @staticmethod
     def _task_tag(fmt, q, use_ffmpeg):
         """Etiqueta que se muestra en la tarjeta: [MP3], [MP4 720p]..."""
+        if fmt == 'srt':
+            return 'SUBTÍTULOS'
         if fmt == 'mp3':
             return 'MP3' if use_ffmpeg else 'AUDIO ORIGINAL'
         if fmt in ('m4a', 'opus'):
@@ -816,7 +828,8 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
                 video_quality=self.selected_quality, audio_quality=self.audio_quality,
                 output_dir=output_dir, speed_limit=self.speed_limit,
                 use_ffmpeg=use_ffmpeg, embed_meta=embed_meta,
-                name_template=task_template, folder=folder)
+                name_template=task_template, folder=folder,
+                subs=pending.get('subs', ''))
             self._add_card(task)
             reserved_names.add(reservation)
             enqueued += 1
@@ -863,7 +876,7 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         elif state is TaskState.ERROR:
             card.set_error(message)
         elif state is TaskState.DONE:
-            card.set_done()
+            card.set_done(message)
 
     def _on_dl_progress(self, task_id, pct, speed, status):
         card = self.download_cards.get(task_id)
@@ -968,6 +981,9 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         self.btn_mp3.setStyleSheet(self._pill_ss(fmt=='mp3', gold=False))
         self.btn_m4a.setStyleSheet(self._pill_ss(fmt=='m4a', gold=False))
         self.btn_opus.setStyleSheet(self._pill_ss(fmt=='opus', gold=False))
+        self.btn_srt.setStyleSheet(self._pill_ss(fmt=='srt', gold=False))
+        self.srt_row.setVisible(fmt == 'srt')
+        self.ffmpeg_mode_hint.setVisible(fmt != 'srt')
         can_convert = self.use_ffmpeg and self._ffmpeg_available
         self.combo_audio_quality.setEnabled(fmt == 'mp3' and can_convert)
         if fmt == 'mp3' and not can_convert:
