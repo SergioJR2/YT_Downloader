@@ -22,8 +22,8 @@ from PyQt6.QtWidgets import (
 
 from .appupdate import RELEASES_URL, apply_update
 from .batch_dialog import UrlListDialog
-from .search_dialog import SongSearchDialog
-from .config import APP_VERSION, DEFAULT_CONCURRENT, DOWNLOAD_DIR
+from .search_dialog import SongNamesDialog
+from .config import APP_VERSION, DEFAULT_CONCURRENT, DOWNLOAD_DIR, PLAYLIST_PAGE
 from .downloads import download_name_key, parse_url_list
 from .runtime import find_ffmpeg, find_js_runtimes, kill_child_processes
 from .services import ytdlp_version
@@ -46,6 +46,7 @@ from .workers import (
     BatchThread,
     FetchThread,
     ScanThread,
+    SearchThread,
     UpdateThread,
 )
 
@@ -53,8 +54,14 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("YT Downloader")
-        self.setMinimumSize(750, 560)
-        self.resize(750, 720)
+        self.setMinimumSize(360, 420)
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            self.resize(min(820, max(360, available.width() - 40)),
+                        min(760, max(420, available.height() - 60)))
+        else:
+            self.resize(820, 760)
         self._set_icon()
         self._apply_palette()
 
@@ -114,6 +121,11 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         self._batch_thread      = None            # lectura de una lista de enlaces
         self._batch_dlg         = None
         self._batch_invalid     = []
+        self._search_thread     = None
+        self._search_active     = False
+        self._search_total      = 0
+        self._search_completed  = 0
+        self._search_failures   = []
 
         # Un solo QNetworkAccessManager reutilizable para thumbnails
         self._net_mgr = QNetworkAccessManager(self)
@@ -152,6 +164,7 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         self._build_info_card()
         self._build_playlist_card()
         self._build_downloads_panel()
+        self._apply_compact_layout(self.width() < 560)
         self.main_layout.addStretch()
         self._restore_saved_queue()
 
@@ -167,6 +180,18 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         self._app_asset = None
         if getattr(sys, 'frozen', False):
             QTimer.singleShot(3000, lambda: self.check_app_update(manual=False))
+
+    def resizeEvent(self, event):
+        """Ajusta los márgenes al espacio disponible y deja que el scroll haga su trabajo."""
+        super().resizeEvent(event)
+        if not hasattr(self, "main_layout"):
+            return
+        compact = self.width() < 560
+        margin_x = 12 if compact else 28
+        margin_y = 14 if compact else 24
+        self.main_layout.setContentsMargins(margin_x, margin_y, margin_x, margin_y)
+        self.main_layout.setSpacing(10 if compact else 14)
+        self._apply_compact_layout(compact)
 
     # ── Icono ──────────────────────────────────────────────────────────────
 
@@ -337,6 +362,8 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
     def fetch_info(self):
         url = self.url_input.text().strip()
         if not url: return
+        if self._search_thread is not None and self._search_thread.isRunning():
+            return
         # Enter en la caja de texto no pasa por el botón (que se deshabilita): sin
         # esta guarda, un segundo Enter reasignaba el hilo en marcha y Qt abortaba
         # con "QThread: Destroyed while thread is still running".
@@ -586,16 +613,90 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
     # ─── Buscar canciones por nombre ──────────────────────────────────────
 
     def search_songs(self):
-        """Archivo → Buscar canciones: busca una lista de nombres y encola lo elegido."""
-        dlg = SongSearchDialog(self, allow_browser_cookies=self.use_browser_cookies,
-                               retire_thread=self.manager.retire_thread)
-        while dlg.exec() == QDialog.DialogCode.Accepted:
-            if self._queue_items(dlg.selected_items()):
-                break
+        """Recibe una lista de nombres y muestra las coincidencias en la ventana."""
+        if self._search_thread is not None and self._search_thread.isRunning():
             QMessageBox.information(
-                self, "Buscar canciones",
-                "Todavía se está revisando la carpeta. Intenta de nuevo en unos segundos.")
+                self, "Búsqueda en curso", "Espera a que termine la búsqueda actual.")
+            return
+        if self.fetch_thread is not None and self.fetch_thread.isRunning():
+            QMessageBox.information(
+                self, "Analizando enlace", "Espera a que termine el análisis actual.")
+            return
+        dlg = SongNamesDialog(self)
+        accepted = dlg.exec() == QDialog.DialogCode.Accepted
+        names = dlg.names() if accepted else []
         dlg.deleteLater()
+        if not accepted or not names:
+            return
+
+        self._search_total = len(names)
+        self._search_completed = 0
+        self._search_failures = []
+        self._search_active = True
+        self._render_playlist({
+            'title': 'Resultados de búsqueda', 'count': 0, 'items': [],
+        })
+        self.lbl_pl_count.setToolTip("")
+        self.current_info = {'type': 'playlist', 'title': 'Resultados de búsqueda'}
+        self.info_card.hide()
+        self.pl_card.show()
+        self.lbl_pl_count.setText(f"Buscando 0 de {self._search_total}…")
+        self.url_input.setEnabled(False)
+        self.btn_fetch.setEnabled(False)
+
+        self._search_thread = SearchThread(
+            names, allow_browser_cookies=self.use_browser_cookies)
+        self._search_thread.setParent(self)
+        self._search_thread.found.connect(self._on_song_search_found)
+        self._search_thread.done.connect(self._on_song_search_done)
+        self._search_thread.start()
+
+    def _on_song_search_found(self, name, results, error):
+        if self.sender() is not self._search_thread or not self._search_active:
+            return
+        self._search_completed += 1
+        if results:
+            first = results[0]
+            self._pl_items.append({
+                **first,
+                'choices': results,
+                'query': name,
+            })
+            self._pl_total = len(self._pl_items)
+            remaining = self._pl_total - len(self.playlist_rows)
+            self._add_playlist_rows(1 if remaining > 0 and
+                                    len(self.playlist_rows) < PLAYLIST_PAGE else 0)
+        else:
+            self._search_failures.append((name, error or 'Sin resultados'))
+        self.lbl_pl_count.setText(
+            f"Buscando {self._search_completed} de {self._search_total} · "
+            f"{len(self._pl_items)} resultados…")
+
+    def _on_song_search_done(self):
+        if self.sender() is not self._search_thread:
+            return
+        thread, self._search_thread = self._search_thread, None
+        if thread is not None:
+            self.manager.retire_thread(thread)
+        self._search_active = False
+        self.url_input.setEnabled(True)
+        self.btn_fetch.setEnabled(True)
+        self._update_sel_count()
+        found = len(self._pl_items)
+        missed = len(self._search_failures)
+        if found:
+            self.lbl_pl_count.setText(
+                f"{found} resultado{'s' if found != 1 else ''} · "
+                f"{missed} sin coincidencia{'s' if missed != 1 else ''}")
+        else:
+            self.lbl_pl_count.setText(f"Sin resultados · {missed} nombre(s) revisado(s)")
+        if self._search_failures:
+            details = "\n".join(
+                f"• {name}: {error}" for name, error in self._search_failures[:8])
+            more = (f"\n… y {missed - 8} más" if missed > 8 else "")
+            self.lbl_pl_count.setToolTip(details + more)
+        else:
+            self.lbl_pl_count.setToolTip("")
 
     # ─── Descarga desde una lista de enlaces (.txt) ───────────────────────
 
@@ -824,6 +925,7 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         # Hilos auxiliares: si siguen vivos al destruir la ventana, Qt aborta con
         # "QThread: Destroyed while thread is still running".
         for th in (self.fetch_thread, getattr(self, '_upd', None), self._scan_thread,
+                   self._search_thread,
                    self._app_check, self._app_dl, *self.manager._finished_threads):
             if th is not None and th.isRunning():
                 if hasattr(th, 'cancel'):

@@ -22,7 +22,12 @@ class UrlListDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Descargar varios enlaces")
-        self.setMinimumSize(560, 420)
+        self.setMinimumSize(320, 360)
+        screen = parent.screen() if parent is not None else self.screen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            self.resize(min(560, max(320, available.width() - 48)),
+                        min(520, max(360, available.height() - 72)))
         self.setStyleSheet(f"""
             QDialog {{ background: {C_BG}; }}
             QLabel {{ color: {C_TEXT}; }}
@@ -35,7 +40,7 @@ class UrlListDialog(QDialog):
             QPushButton:disabled {{ color: {C_MUTED}; }}
         """)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setContentsMargins(12, 12, 12, 12)
         lay.setSpacing(10)
 
         intro = QLabel("Pega los enlaces, uno por línea. Pueden ser de YouTube, TikTok, "
@@ -57,9 +62,10 @@ class UrlListDialog(QDialog):
         self.lbl_count = QLabel("")
         self.lbl_count.setFont(QFont("Consolas", 8))
         self.lbl_count.setStyleSheet(f"color: {C_MUTED};")
+        self.lbl_count.setWordWrap(True)
         lay.addWidget(self.lbl_count)
 
-        row = QHBoxLayout()
+        file_row = QHBoxLayout()
         btn_file = QPushButton("📄  Cargar desde .txt…")
         btn_file.setFixedHeight(34)
         btn_file.clicked.connect(self._load_file)
@@ -74,11 +80,14 @@ class UrlListDialog(QDialog):
             f"border-radius: 8px; padding: 0 18px; font-weight: bold; }}"
             f"QPushButton:disabled {{ background: {C_BORDER}; color: {C_MUTED}; }}")
         self.btn_ok.clicked.connect(self.accept)
-        row.addWidget(btn_file)
-        row.addStretch()
-        row.addWidget(btn_cancel)
-        row.addWidget(self.btn_ok)
-        lay.addLayout(row)
+        file_row.addWidget(btn_file)
+        file_row.addStretch()
+        lay.addLayout(file_row)
+        action_row = QHBoxLayout()
+        action_row.addStretch()
+        action_row.addWidget(btn_cancel)
+        action_row.addWidget(self.btn_ok)
+        lay.addLayout(action_row)
         self._update_count()
 
     def _update_count(self):

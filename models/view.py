@@ -6,12 +6,14 @@ from PyQt6.QtNetwork import QNetworkReply, QNetworkRequest
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QBoxLayout,
     QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QScrollArea,
     QSpinBox,
     QVBoxLayout,
@@ -92,6 +94,7 @@ class WindowViewMixin:
         card = self._card(); lay = card.layout()
         self._sec_lbl(lay, "URL DEL VIDEO")
         row = QHBoxLayout(); row.setSpacing(10)
+        self.url_layout = row
         self.url_input = QLineEdit()
         self.url_input.setPlaceholderText("Pega el enlace de un video o playlist...")
         self.url_input.setFont(QFont("Consolas", 9))
@@ -106,9 +109,10 @@ class WindowViewMixin:
         self.url_input.returnPressed.connect(self.fetch_info)
         row.addWidget(self.url_input)
         self.btn_fetch = self._btn_primary("Analizar")
-        self.btn_fetch.setFixedSize(110, 40)
+        self.btn_fetch.setFixedHeight(40)
         self.btn_fetch.clicked.connect(self.fetch_info)
         row.addWidget(self.btn_fetch)
+        self.btn_fetch.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         lay.addLayout(row)
         self.lbl_error = QLabel("")
         self.lbl_error.setFont(QFont("Segoe UI", 8)); self.lbl_error.setWordWrap(True)
@@ -137,18 +141,20 @@ class WindowViewMixin:
         # Calidad de video (solo aplica a MP4)
         self.quality_row = QWidget()
         self.quality_row.setStyleSheet("background: transparent; border: none;")
-        self.qc = QHBoxLayout(self.quality_row)
+        self.qc = QVBoxLayout(self.quality_row)
         self.qc.setContentsMargins(0, 0, 0, 0); self.qc.setSpacing(7)
         ql = QLabel("Calidad de video"); ql.setFont(QFont("Segoe UI", 8))
         ql.setStyleSheet(f"color: {C_MUTED}; border: none; background: transparent;")
-        self.qc.addWidget(ql); self.qc.addSpacing(6)
+        self.qc.addWidget(ql)
+        quality_buttons = QHBoxLayout(); quality_buttons.setSpacing(7)
         self.quality_pills = []
         for label, val in [("Mejor", "best"), ("1080p", "1080"), ("720p", "720"), ("480p", "480")]:
             b = self._pill(label, active=(val == self.selected_quality), gold=True)
             b.setProperty("quality", val)
             b.clicked.connect(self._on_quality)
-            self.quality_pills.append(b); self.qc.addWidget(b)
-        self.qc.addStretch()
+            self.quality_pills.append(b); quality_buttons.addWidget(b)
+        quality_buttons.addStretch()
+        self.qc.addLayout(quality_buttons)
         lay.addWidget(self.quality_row)
         self.ffmpeg_mode_hint = QLabel("")
         self.ffmpeg_mode_hint.setFont(QFont("Segoe UI", 7))
@@ -193,6 +199,7 @@ class WindowViewMixin:
         self.lbl_vid_meta = QLabel("")
         self.lbl_vid_meta.setFont(QFont("Consolas", 8))
         self.lbl_vid_meta.setStyleSheet(f"color: {C_MUTED};")
+        self.lbl_vid_meta.setWordWrap(True)
         col.addWidget(self.lbl_badge); col.addWidget(self.lbl_vid_title)
         col.addWidget(self.lbl_vid_meta); col.addStretch()
         row.addWidget(self.thumb_label); row.addLayout(col, 1); lay.addLayout(row)
@@ -215,8 +222,15 @@ class WindowViewMixin:
         self.lbl_pl_count = QLabel("")
         self.lbl_pl_count.setFont(QFont("Consolas", 8))
         self.lbl_pl_count.setStyleSheet(f"color: {C_MUTED};")
+        self.lbl_pl_title.setWordWrap(True)
+        self.lbl_pl_count.setWordWrap(True)
         head.addWidget(self.lbl_pl_title, 1); head.addWidget(self.lbl_pl_count)
         lay.addLayout(head)
+        sel_panel = QWidget()
+        sel_panel.setStyleSheet("background: transparent; border: none;")
+        sel_layout = QVBoxLayout(sel_panel)
+        sel_layout.setContentsMargins(0, 0, 0, 0)
+        sel_layout.setSpacing(4)
         sel_bar = QHBoxLayout(); sel_bar.setSpacing(8)
         self.btn_sel_all    = self._btn_sel("☑  Todos")
         self.btn_sel_none   = self._btn_sel("☐  Ninguno")
@@ -228,10 +242,14 @@ class WindowViewMixin:
         self.lbl_sel_count.setFont(QFont("Consolas", 8))
         self.lbl_sel_count.setStyleSheet(f"color: {C_GOLD};")
         self.lbl_sel_count.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.lbl_sel_count.setWordWrap(True)
         sel_bar.addWidget(self.btn_sel_all); sel_bar.addWidget(self.btn_sel_none)
         sel_bar.addWidget(self.btn_sel_invert); sel_bar.addStretch()
-        sel_bar.addWidget(self.lbl_sel_count)
-        lay.addLayout(sel_bar)
+        sel_layout.addLayout(sel_bar)
+        sel_count_row = QHBoxLayout(); sel_count_row.addStretch()
+        sel_count_row.addWidget(self.lbl_sel_count)
+        sel_layout.addLayout(sel_count_row)
+        lay.addWidget(sel_panel)
         self.pl_scroll = QScrollArea()
         self.pl_scroll.setFixedHeight(280)
         self.pl_scroll.setWidgetResizable(True)
@@ -276,6 +294,7 @@ class WindowViewMixin:
         self.lbl_queue_info.setFont(QFont("Consolas", 8))
         self.lbl_queue_info.setStyleSheet(f"color: {C_GOLD}; background: transparent; border: none;")
         self.lbl_queue_info.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.lbl_queue_info.setWordWrap(True)
         dl_head.addWidget(self._sec_lbl_widget, 1)
         dl_head.addWidget(self.lbl_queue_info)
         lay.addLayout(dl_head)
@@ -292,12 +311,39 @@ class WindowViewMixin:
             bulk.addWidget(b)
         bulk.addStretch()
         lay.addLayout(bulk)
+        self.bulk_buttons = (self.btn_pause_all, self.btn_resume_all, self.btn_cancel_all)
         self.dl_list_layout = QVBoxLayout(); self.dl_list_layout.setSpacing(8)
         lay.addLayout(self.dl_list_layout)
         btn_f = self._btn_ghost("📁  Abrir carpeta de descargas")
         btn_f.setFixedHeight(36); btn_f.clicked.connect(self.open_folder)
         lay.addWidget(btn_f)
         self.dl_panel.hide(); self.main_layout.addWidget(self.dl_panel)
+
+    def _apply_compact_layout(self, compact):
+        """Reorganiza las filas que no caben en ventanas estrechas."""
+        if not hasattr(self, "url_layout"):
+            return
+        self.url_layout.setDirection(
+            QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight)
+        self.btn_fetch.setMaximumWidth(16777215 if compact else 110)
+        self.btn_fetch.setMinimumWidth(0 if compact else 110)
+
+        if hasattr(self, "thumb_label"):
+            self.thumb_label.setVisible(not compact)
+        for card in self.findChildren(QFrame, "contentCard"):
+            margins = (12, 12, 12, 12) if compact else (20, 16, 20, 16)
+            card.layout().setContentsMargins(*margins)
+
+        if hasattr(self, "bulk_buttons") and compact:
+            self.btn_pause_all.setText("⏸  Pausar")
+            self.btn_resume_all.setText("▶  Reanudar")
+            self.btn_cancel_all.setText("✕  Cancelar")
+            for button in self.bulk_buttons:
+                button.setMinimumWidth(0)
+        elif hasattr(self, "bulk_buttons"):
+            self.btn_pause_all.setText("⏸  Pausar todas")
+            self.btn_resume_all.setText("▶  Reanudar todas")
+            self.btn_cancel_all.setText("✕  Cancelar todas")
 
     def _render_video(self, data):
         self.lbl_badge.setText("▶  VIDEO")
@@ -332,8 +378,10 @@ class WindowViewMixin:
         start = len(self.playlist_rows)
         for i, item in enumerate(self._pl_items[start:start + amount], start):
             row_w = PlaylistRow(i+1, item['title'], item.get('duration', 0), item['url'],
-                                item.get('thumbnail', ''))
+                                item.get('thumbnail', ''), choices=item.get('choices'),
+                                query=item.get('query', ''))
             row_w.toggled.connect(self._update_sel_count)
+            row_w.choice_changed.connect(lambda row=row_w: self._load_row_thumb(row))
             self._load_row_thumb(row_w)
             sep = QFrame()
             sep.setFrameShape(QFrame.Shape.HLine)
@@ -371,7 +419,7 @@ class WindowViewMixin:
         n     = sum(1 for r in self.playlist_rows if r.is_checked())
         total = len(self.playlist_rows)
         self.lbl_sel_count.setText(f"{n} / {total} seleccionados")
-        self.btn_dl_pl.setEnabled(n > 0)
+        self.btn_dl_pl.setEnabled(n > 0 and not getattr(self, "_search_active", False))
         self.btn_dl_pl.setText(
             f"↓  Descargar {n} seleccionado{'s' if n!=1 else ''}" if n > 0
             else "↓  Descargar seleccionados"
@@ -388,6 +436,11 @@ class WindowViewMixin:
         self._update_sel_count()
 
     def reset(self):
+        if self._search_thread is not None and self._search_thread.isRunning():
+            self._search_active = False
+            self._search_thread.cancel()
+        self.url_input.setEnabled(True)
+        self.btn_fetch.setEnabled(True)
         self.url_input.clear()
         self.info_card.hide(); self.pl_card.hide(); self.lbl_error.hide()
         self.current_info = None; self.playlist_rows.clear(); self._pl_items = []
@@ -407,6 +460,7 @@ class WindowViewMixin:
         row = self._row_replies.pop(reply, None)
         try:
             if (row is not None and not sip.isdeleted(row)
+                    and reply.request().url().toString() == QUrl(row.thumb_url).toString()
                     and reply.error() == QNetworkReply.NetworkError.NoError):
                 pix = QPixmap()
                 if pix.loadFromData(bytes(reply.readAll())):
@@ -424,6 +478,7 @@ class WindowViewMixin:
 
     def _card(self):
         f = QFrame()
+        f.setObjectName("contentCard")
         f.setStyleSheet(f"""
             QFrame {{
                 background: {C_SURFACE}; border: 1px solid {C_BORDER}; border-radius: 14px;

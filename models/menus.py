@@ -5,13 +5,16 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QFrame,
     QFormLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
+    QScrollArea,
     QSpinBox,
     QVBoxLayout,
+    QWidget,
 )
 
 from .config import APP_VERSION, GITHUB_REPO, MAX_CONCURRENT
@@ -56,8 +59,8 @@ class WindowMenuMixin:
         m.addAction(act("Cambiar carpeta de descarga…", self._choose_output_dir, "Ctrl+O"))
         m.addAction(act("Descarga masiva de enlaces…", self.load_url_list, "Ctrl+L",
                         tip="Pega una lista de enlaces (o cárgala desde un .txt) y envíalos a la cola."))
-        m.addAction(act("Buscar canciones por nombre…", self.search_songs, "Ctrl+B",
-                        tip="Pega nombres de canciones, búscalas en YouTube y elige cuáles descargar."))
+        m.addAction(act("Buscar canciones o videos por nombre…", self.search_songs, "Ctrl+B",
+                        tip="Pega nombres, revisa las coincidencias en la ventana principal y elige cuáles descargar."))
         m.addAction(act("Abrir carpeta de descargas", self.open_folder, "Ctrl+D"))
         m.addSeparator()
         m.addAction(act("Salir", self.close, "Ctrl+Q"))
@@ -95,6 +98,12 @@ class WindowMenuMixin:
     # ── Ajustes ──────────────────────────────────────────────────────────
     def show_settings(self):
         self._update_name_preview()
+        screen = self.screen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            self._settings_dlg.resize(
+                min(680, max(340, available.width() - 48)),
+                min(720, max(360, available.height() - 72)))
         self._settings_dlg.show()
         self._settings_dlg.raise_()
         self._settings_dlg.activateWindow()
@@ -104,7 +113,7 @@ class WindowMenuMixin:
         mismos nombres que antes, así la lógica de la ventana no cambia."""
         dlg = QDialog(self)
         dlg.setWindowTitle("Ajustes · Opciones de descarga")
-        dlg.setMinimumWidth(430)
+        dlg.setMinimumSize(320, 360)
         dlg.setStyleSheet(f"""
             QDialog {{ background: {C_BG}; }}
             QLabel {{ color: {C_TEXT}; }}
@@ -119,9 +128,10 @@ class WindowMenuMixin:
                 selection-background-color: {C_SURF3}; }}
         """)
         root = QVBoxLayout(dlg)
-        root.setContentsMargins(22, 18, 22, 18); root.setSpacing(14)
-        form = QFormLayout(); form.setSpacing(14)
+        root.setContentsMargins(12, 12, 12, 12); root.setSpacing(10)
+        form = QFormLayout(); form.setSpacing(12)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
 
         def hint(text):
             h = QLabel(text); h.setFont(QFont("Segoe UI", 7))
@@ -236,7 +246,13 @@ class WindowMenuMixin:
             "Las descargas en cola, en pausa o con error vuelven al abrir la app, en "
             "pausa. Pulsa Reanudar para continuar donde quedaron."))
 
-        root.addLayout(form)
+        form_widget = QWidget()
+        form_widget.setLayout(form)
+        settings_scroll = QScrollArea()
+        settings_scroll.setWidgetResizable(True)
+        settings_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        settings_scroll.setWidget(form_widget)
+        root.addWidget(settings_scroll, 1)
         row = QHBoxLayout(); row.addStretch()
         btn = self._btn_ghost("Cerrar"); btn.setFixedHeight(34)
         btn.clicked.connect(dlg.close)

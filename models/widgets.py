@@ -3,6 +3,7 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QFont, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -27,16 +28,25 @@ from .theme import (
 
 class PlaylistRow(QWidget):
     toggled = pyqtSignal()
+    choice_changed = pyqtSignal()
 
     THUMB_W, THUMB_H = 80, 45
 
-    def __init__(self, index, title, duration, url, thumb_url='', parent=None):
+    def __init__(self, index, title, duration, url, thumb_url='', parent=None,
+                 choices=None, query=''):
         super().__init__(parent)
+        self.choices = choices or []
+        self.query = query
+        if self.choices:
+            title = self.choices[0].get('title') or title
+            duration = self.choices[0].get('duration') or duration
+            url = self.choices[0].get('url') or url
+            thumb_url = self.choices[0].get('thumbnail') or thumb_url
         self.url        = url
         self.index      = index          # posición en la playlist (desde 1)
         self.title_full = title
         self.thumb_url  = thumb_url
-        self.setFixedHeight(56)
+        self.setMinimumHeight(56)
         self.setStyleSheet("background: transparent;")
 
         layout = QHBoxLayout(self)
@@ -74,11 +84,29 @@ class PlaylistRow(QWidget):
         self.thumb.setStyleSheet(
             f"background: {C_SURF3}; color: {C_MUTED}; border-radius: 5px; border: none;")
 
-        short = title if len(title) <= 65 else title[:63] + "…"
-        self.lbl = QLabel(short)
-        self.lbl.setFont(QFont("Segoe UI", 9))
-        self.lbl.setStyleSheet(f"color: {C_TEXT};")
-        self.lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        if self.choices:
+            self.lbl = QComboBox()
+            self.lbl.setFont(QFont("Segoe UI", 9))
+            self.lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+            self.lbl.setSizeAdjustPolicy(
+                QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            self.lbl.setMinimumContentsLength(12)
+            self.lbl.setMaxVisibleItems(min(8, len(self.choices)))
+            for choice in self.choices:
+                label = choice.get('title') or 'Sin título'
+                channel = choice.get('channel')
+                if channel:
+                    label += f"  ·  {channel}"
+                self.lbl.addItem(label, choice)
+            self.lbl.setToolTip(f"Coincidencias para: {query}" if query else title)
+            self.lbl.setStyleSheet(self._choice_style(True))
+        else:
+            short = title if len(title) <= 65 else title[:63] + "…"
+            self.lbl = QLabel(short)
+            self.lbl.setFont(QFont("Segoe UI", 9))
+            self.lbl.setStyleSheet(f"color: {C_TEXT};")
+            self.lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+            self.lbl.setWordWrap(True)
 
         dur_lbl = QLabel(self._fmt_dur(duration))
         dur_lbl.setFont(QFont("Consolas", 8))
@@ -91,11 +119,51 @@ class PlaylistRow(QWidget):
         layout.addWidget(self.thumb)
         layout.addWidget(self.lbl, 1)
         layout.addWidget(dur_lbl)
+        self._number_label = num
+        self._duration_label = dur_lbl
+        if self.choices:
+            self.lbl.currentIndexChanged.connect(self._on_choice_changed)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not hasattr(self, "_number_label"):
+            return
+        compact = self.width() < 410
+        self.thumb.setVisible(not compact)
+        self._number_label.setVisible(not compact)
+        margins = (7, 0, 8, 0) if compact else (12, 0, 16, 0)
+        self.layout().setContentsMargins(*margins)
 
     def _on_toggle(self):
         checked = self.chk.isChecked()
-        self.lbl.setStyleSheet(f"color: {'#f0f0f8' if checked else C_MUTED};")
+        if self.choices:
+            self.lbl.setStyleSheet(self._choice_style(checked))
+        else:
+            self.lbl.setStyleSheet(f"color: {'#f0f0f8' if checked else C_MUTED};")
         self.toggled.emit()
+
+    @staticmethod
+    def _choice_style(checked):
+        color = '#f0f0f8' if checked else C_MUTED
+        return f"""
+            QComboBox {{ background: {C_SURF2}; color: {color};
+                border: 1px solid {C_BORDER}; border-radius: 5px; padding: 3px 7px; }}
+            QComboBox::drop-down {{ border: none; width: 20px; }}
+            QComboBox QAbstractItemView {{ background: {C_SURF2}; color: {C_TEXT};
+                selection-background-color: {C_SURF3}; }}
+        """
+
+    def _on_choice_changed(self, index):
+        if not 0 <= index < len(self.choices):
+            return
+        choice = self.choices[index]
+        self.title_full = choice.get('title') or 'Sin título'
+        self.url = choice.get('url') or ''
+        self.thumb_url = choice.get('thumbnail') or ''
+        self._duration_label.setText(self._fmt_dur(choice.get('duration', 0)))
+        self.thumb.setText("🎬")
+        self.thumb.setPixmap(QPixmap())
+        self.choice_changed.emit()
 
     def set_thumb(self, pix):
         """Pone la miniatura, recortada al centro para llenar el recuadro."""
@@ -144,6 +212,8 @@ class DownloadCard(QFrame):
         self.lbl_status.setFont(QFont("Consolas", 8))
         self.lbl_status.setStyleSheet(f"color: {C_MUTED}; background: transparent; border: none;")
         self.lbl_status.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.lbl_status.setWordWrap(True)
+        self.lbl_title.setWordWrap(True)
         top.addWidget(self.lbl_title, 1)
         top.addWidget(self.lbl_status)
         lay.addLayout(top)
@@ -169,6 +239,8 @@ class DownloadCard(QFrame):
         self.lbl_pct.setFont(QFont("Consolas", 8))
         self.lbl_pct.setStyleSheet(f"color: {C_MUTED}; background: transparent; border: none;")
         self.lbl_pct.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.lbl_speed.setMinimumWidth(0)
+        self.lbl_speed.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.btn_action = QPushButton("⏸  Pausar")
         self.btn_action.setFont(QFont("Segoe UI", 8))
         self.btn_action.setCursor(Qt.CursorShape.PointingHandCursor)
