@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
 )
 
 from .downloads import parse_url_list
+from .screen import fit_to_screen
 from .theme import C_ACCENT, C_BG, C_BORDER, C_MUTED, C_SURF2, C_SURF3, C_TEXT
 
 
@@ -23,11 +24,7 @@ class UrlListDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Descargar varios enlaces")
         self.setMinimumSize(320, 360)
-        screen = parent.screen() if parent is not None else self.screen()
-        if screen is not None:
-            available = screen.availableGeometry()
-            self.resize(min(560, max(320, available.width() - 48)),
-                        min(520, max(360, available.height() - 72)))
+        fit_to_screen(self, 560, 520, reference=parent)
         self.setStyleSheet(f"""
             QDialog {{ background: {C_BG}; }}
             QLabel {{ color: {C_TEXT}; }}

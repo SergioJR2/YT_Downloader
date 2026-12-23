@@ -1,6 +1,6 @@
 """Barra de menú (Archivo, Ajustes, Herramientas, Ayuda) y diálogo de Ajustes."""
 from PyQt6.QtCore import Qt, QUrl
-from PyQt6.QtGui import QAction, QDesktopServices, QFont, QKeySequence
+from PyQt6.QtGui import QAction, QActionGroup, QDesktopServices, QFont, QKeySequence
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -20,8 +20,9 @@ from PyQt6.QtWidgets import (
 from .config import APP_VERSION, GITHUB_REPO, MAX_CONCURRENT
 from .naming import PRESETS
 from .runtime import find_ffmpeg
+from .screen import fit_to_screen
 from .services import ytdlp_version
-from .theme import C_ACCENT, C_BG, C_BORDER, C_MUTED, C_SURF2, C_SURF3, C_SURFACE, C_TEXT
+from .theme import C_ACCENT, C_BG, C_BORDER, C_MUTED, C_SURF2, C_SURF3, C_SURFACE, C_TEXT, THEME
 
 _GITHUB_URL = f"https://github.com/{GITHUB_REPO}"
 
@@ -67,6 +68,14 @@ class WindowMenuMixin:
 
         m = bar.addMenu("Ajustes")
         m.addAction(act("Opciones de descarga…", self.show_settings, "Ctrl+,"))
+        theme_menu = m.addMenu("Tema")
+        group = QActionGroup(self)
+        for label, key in (("Oscuro", "dark"), ("Claro", "light")):
+            a = QAction(label, self, checkable=True)
+            a.setChecked(key == THEME)
+            a.triggered.connect(lambda _c=False, k=key: self._change_theme(k))
+            group.addAction(a)
+            theme_menu.addAction(a)
 
         m = bar.addMenu("Herramientas")
         self.act_update_ytdlp = act(
@@ -95,15 +104,22 @@ class WindowMenuMixin:
             f"yt-dlp v{ytdlp_version()} · ffmpeg disponible: {ff}<br><br>"
             f"<a href='{_GITHUB_URL}'>{_GITHUB_URL}</a>")
 
+    def _change_theme(self, theme):
+        self.settings.setValue("theme", theme)
+        if theme == THEME:
+            return
+        r = QMessageBox.question(
+            self, "Cambiar tema",
+            "El tema se aplica al reiniciar. ¿Reiniciar ahora?\n\n"
+            "Las descargas activas se detienen; si «Recordar descargas pendientes» "
+            "está activado, vuelven en pausa.")
+        if r == QMessageBox.StandardButton.Yes:
+            self._restart_app()
+
     # ── Ajustes ──────────────────────────────────────────────────────────
     def show_settings(self):
         self._update_name_preview()
-        screen = self.screen()
-        if screen is not None:
-            available = screen.availableGeometry()
-            self._settings_dlg.resize(
-                min(680, max(340, available.width() - 48)),
-                min(720, max(360, available.height() - 72)))
+        fit_to_screen(self._settings_dlg, 680, 720, reference=self)
         self._settings_dlg.show()
         self._settings_dlg.raise_()
         self._settings_dlg.activateWindow()

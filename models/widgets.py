@@ -139,12 +139,12 @@ class PlaylistRow(QWidget):
         if self.choices:
             self.lbl.setStyleSheet(self._choice_style(checked))
         else:
-            self.lbl.setStyleSheet(f"color: {'#f0f0f8' if checked else C_MUTED};")
+            self.lbl.setStyleSheet(f"color: {C_TEXT if checked else C_MUTED};")
         self.toggled.emit()
 
     @staticmethod
     def _choice_style(checked):
-        color = '#f0f0f8' if checked else C_MUTED
+        color = C_TEXT if checked else C_MUTED
         return f"""
             QComboBox {{ background: {C_SURF2}; color: {color};
                 border: 1px solid {C_BORDER}; border-radius: 5px; padding: 3px 7px; }}
@@ -190,11 +190,12 @@ class DownloadCard(QFrame):
 
     def __init__(self, task_id, title, tag='', parent=None):
         super().__init__(parent)
+        self.setObjectName("downloadCard")
         self.task_id = task_id
         if tag:
             title = f"[{tag}]  {title}"
         self.setStyleSheet(f"""
-            QFrame {{
+            QFrame#downloadCard {{
                 background: {C_SURF2};
                 border: 1px solid {C_BORDER};
                 border-radius: 10px;

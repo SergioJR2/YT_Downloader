@@ -26,6 +26,9 @@ from .theme import (
     C_ACCENT,
     C_BG,
     C_BORDER,
+    C_ERROR,
+    C_INFO,
+    C_ON_GOLD,
     C_GOLD,
     C_MUTED,
     C_SURF2,
@@ -117,7 +120,7 @@ class WindowViewMixin:
         self.lbl_error = QLabel("")
         self.lbl_error.setFont(QFont("Segoe UI", 8)); self.lbl_error.setWordWrap(True)
         self.lbl_error.setStyleSheet(f"""
-            color: #ff8080; background: rgba(230,61,61,0.12);
+            color: {C_ERROR}; background: rgba(230,61,61,0.12);
             border: 1px solid rgba(230,61,61,0.3); border-radius: 7px; padding: 6px 12px;
         """)
         self.lbl_error.hide(); lay.addWidget(self.lbl_error)
@@ -190,7 +193,7 @@ class WindowViewMixin:
         self.lbl_badge.setFont(QFont("Consolas", 8, QFont.Weight.Bold))
         self.lbl_badge.setFixedHeight(20)
         self.lbl_badge.setStyleSheet(f"""
-            color: #5b8aff; background: rgba(91,138,255,0.12);
+            color: {C_INFO}; background: rgba(91,138,255,0.12);
             border: 1px solid rgba(91,138,255,0.3); border-radius: 4px; padding: 0 8px;
         """)
         self.lbl_vid_title = QLabel("")
@@ -348,7 +351,7 @@ class WindowViewMixin:
     def _render_video(self, data):
         self.lbl_badge.setText("▶  VIDEO")
         self.lbl_badge.setStyleSheet(f"""
-            color: #5b8aff; background: rgba(91,138,255,0.12);
+            color: {C_INFO}; background: rgba(91,138,255,0.12);
             border: 1px solid rgba(91,138,255,0.3); border-radius: 4px; padding: 0 8px;
         """)
         self.thumb_label.setText("🎬"); self.thumb_label.setPixmap(QPixmap())
@@ -480,9 +483,9 @@ class WindowViewMixin:
         f = QFrame()
         f.setObjectName("contentCard")
         f.setStyleSheet(f"""
-            QFrame {{
+            QFrame#contentCard {{
                 background: {C_SURFACE}; border: 1px solid {C_BORDER}; border-radius: 14px;
-            }}
+            }} QFrame#contentCard QLabel {{ background: transparent; border: none; }}
         """)
         l = QVBoxLayout(f); l.setContentsMargins(20,16,20,16); l.setSpacing(12)
         return f
@@ -496,7 +499,7 @@ class WindowViewMixin:
     def _pill_ss(self, active, gold=False):
         if active:
             c = C_GOLD if gold else C_ACCENT
-            t = "#111" if gold else "white"
+            t = C_ON_GOLD if gold else "white"
             return f"""
                 QPushButton {{
                     background:{c}; color:{t}; border:1px solid {c};

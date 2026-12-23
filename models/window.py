@@ -26,6 +26,7 @@ from .search_dialog import SongNamesDialog
 from .config import APP_VERSION, DEFAULT_CONCURRENT, DOWNLOAD_DIR, PLAYLIST_PAGE
 from .downloads import download_name_key, parse_url_list
 from .runtime import find_ffmpeg, find_js_runtimes, kill_child_processes
+from .screen import fit_to_screen
 from .services import ytdlp_version
 from .theme import C_ACCENT, C_BG, C_BORDER, C_MUTED
 from .manager import DownloadManager, TaskState
@@ -55,13 +56,6 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         super().__init__()
         self.setWindowTitle("YT Downloader")
         self.setMinimumSize(360, 420)
-        screen = QApplication.primaryScreen()
-        if screen is not None:
-            available = screen.availableGeometry()
-            self.resize(min(820, max(360, available.width() - 40)),
-                        min(760, max(420, available.height() - 60)))
-        else:
-            self.resize(820, 760)
         self._set_icon()
         self._apply_palette()
 
@@ -168,6 +162,11 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         self.main_layout.addStretch()
         self._restore_saved_queue()
 
+        # Recupera el tamaño anterior; la primera vez se ajusta a la pantalla
+        geometry = self.settings.value("geometry")
+        if not (geometry and self.restoreGeometry(geometry)):
+            fit_to_screen(self, 860, 780)
+
         # Si falta el motor JavaScript que YouTube exige, ofrecer instalarlo
         QTimer.singleShot(600, self._check_js_runtime)
 
@@ -192,6 +191,8 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
         self.main_layout.setContentsMargins(margin_x, margin_y, margin_x, margin_y)
         self.main_layout.setSpacing(10 if compact else 14)
         self._apply_compact_layout(compact)
+        if hasattr(self, "pl_scroll"):   # la lista crece con la ventana
+            self.pl_scroll.setFixedHeight(max(180, min(640, self.height() - 420)))
 
     # ── Icono ──────────────────────────────────────────────────────────────
 
@@ -229,11 +230,11 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
             self, "Actualización",
             msg + "\n\nPara aplicar los cambios hay que reiniciar la app. ¿Reiniciar ahora?")
         if r == QMessageBox.StandardButton.Yes:
-            env = {**os.environ, 'PYINSTALLER_RESET_ENVIRONMENT': '1'}
-            args = ([sys.executable] + sys.argv[1:]) if getattr(sys, 'frozen', False) \
-                   else ([sys.executable] + sys.argv)
-            subprocess.Popen(args, env=env)
-            self.close()
+            self._restart_app()
+
+    def _restart_app(self):
+        QApplication.instance().setProperty("restart", True)
+        if self.close():
             QApplication.quit()
 
     # ─── Actualizar la propia app (GitHub Releases) ──────────────────────
@@ -919,6 +920,7 @@ class MainWindow(WindowMenuMixin, WindowViewMixin, QMainWindow):
             if c: c.set_queued(i + 1)
 
     def closeEvent(self, event):
+        self.settings.setValue("geometry", self.saveGeometry())
         self.manager.shutdown()
         self._save_timer.stop()
         self._save_queue()       # estado final, ya con los hilos detenidos
